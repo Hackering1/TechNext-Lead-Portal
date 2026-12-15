@@ -14,11 +14,15 @@ export default function Discovery({portal}){
       <div><span>Google Alerts RSS</span><Badge tone={rss?.enabled?(rss.configured?'green':'amber'):'neutral'}>{rss?.enabled?(rss.configured+'/'+rss.total+' feeds configured'):'Disabled'}</Badge></div>
       <div><span>Automatic website matching</span><Badge tone={s.domain_auto?'green':'neutral'}>{s.domain_auto?'Enabled':'Disabled'}</Badge></div>
     </div>
-    <p className="muted">Google Alerts can bring new results for saved searches into Discovery. In Render, set <code>GOOGLE_ALERTS_ENABLED=1</code> and add the private Google Alerts RSS URL for each topic you want to scan.</p>
+    {rss&&(!rss.enabled||rss.configured<rss.total)&&<p className="muted">In Render, enable <code>GOOGLE_ALERTS_ENABLED</code> and add the private Google Alerts RSS URLs for the topics you want to scan.</p>}
     {s.domain_auto&&<p className="muted">Each run also checks eligible open leads with missing websites, including leads saved before the run.</p>}
     <div className="discovery-sources">{(rss?.sources||[]).map(feed=>
-      <div className="provider-row" key={feed.label}>
-        <Icon name="globe" size={18}/><div><strong>{feed.label}</strong>{feed.setting&&<small className="truncate-line muted" title={feed.setting}>{feed.setting}</small>}</div>
+      <div className="discovery-source" key={feed.label}>
+        <Icon name="globe" size={18}/>
+        <div className="discovery-source-label">
+          <strong>{feed.label}</strong>
+          {!feed.configured&&feed.setting&&<small className="muted">{feed.setting}</small>}
+        </div>
         <Badge tone={feed.invalid?'amber':feed.configured?'green':'neutral'}>{feed.invalid?'Invalid URL':feed.configured?'URL saved':'Missing URL'}</Badge>
       </div>
     )}</div>
