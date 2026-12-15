@@ -12,11 +12,56 @@ const joined=d=>({...d,...Object.fromEntries(['company','signal_type','tier','sc
 const emailOK=v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v||'');
 const suppressed=email=>suppression.some(s=>s.value===email||s.value===email?.split('@')[1]);
 const sendBlock=()=>!dryRun?'Simulated live mode: actual sending is disabled.':sent>=30?'daily cap reached':Date.now()-lastSend<60000?'waiting between sends':'';
+const salesDeals = new Map();
+const mockOwners = ['demo.admin', 'demo.approver', 'demo.operator'];
+const mockDate = () => new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+function mockDeal(lead) {
+  return {
+    lead_id:lead.id, company:lead.company, requirement:lead.requirement, source_url:lead.url,
+    lead_status:lead.status, stage:'qualified', version:0, ...salesDeals.get(lead.id),
+  };
+}
+function mockPipeline() {
+  const items=signals.filter(lead=>salesDeals.has(lead.id)).map(mockDeal);
+  const today=mockDate(), summary={active:0,followups_due:0,unassigned:0,won:0,lost:0};
+  const values=new Map();
+  for (const deal of items) {
+    const closed=deal.stage==='won'||deal.stage==='lost';
+    if (closed) summary[deal.stage]++;
+    else {
+      summary.active++;
+      if (deal.follow_up_on&&deal.follow_up_on<=today) summary.followups_due++;
+      if (!deal.owner) summary.unassigned++;
+    }
+    const amount=deal.stage==='won'?deal.won_value:closed?'':deal.estimate;
+    if (deal.currency&&amount) {
+      const total=values.get(deal.currency)||{currency:deal.currency,pipeline:0,won:0};
+      total[deal.stage==='won'?'won':'pipeline']+=Number(amount);
+      values.set(deal.currency,total);
+    }
+  }
+  return {items,owners:mockOwners,today,summary:{...summary,values:[...values.values()]}};
+}
 export async function mockRequest(path,options={}){await new Promise((resolve,reject)=>{if(options.signal?.aborted){reject(new DOMException('Aborted','AbortError'));return;}const timer=setTimeout(()=>{options.signal?.removeEventListener('abort',abort);resolve();},120);function abort(){clearTimeout(timer);reject(new DOMException('Aborted','AbortError'));}options.signal?.addEventListener('abort',abort,{once:true});});const url=new URL(path,'http://mock.invalid'),p=url.pathname,m=options.method||'GET',b=JSON.parse(options.body||'{}');const reply=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}}),err=(error,status=400)=>reply({error},status),ok=()=>reply({ok:true}),approver=role==='admin'||role==='approver';
 if(p==='/api/me')return reply({auth_required:true,logged_in:loggedIn,user:loggedIn?'demo.'+role:'local-test',role:loggedIn?role:null,named_accounts:true});
 if(p==='/api/login'&&m==='POST'){attempts=attempts.filter(t=>Date.now()-t<300000);if(attempts.length>=10)return err('Too many attempts. Try again in five minutes.',429);attempts.push(Date.now());if(!b.password)return err('Invalid username or password',401);loggedIn=true;auditAdd('login');return ok();}
 if(p==='/api/logout'&&m==='POST'){loggedIn=false;return ok();}if(!loggedIn)return err('login required',401);if(scenario==='offline')throw new TypeError('Simulated network failure');if(scenario==='error')return err('Simulated service failure',503);
 if(p==='/api/status'){const elapsed=scanStarted?Math.floor((Date.now()-scanStarted)/1000):0;return reply({...demoStatus,rss:{enabled:false,configured:0,total:10,sources:[]},domain_auto:true,dry_run:dryRun,role,user:'demo.'+role,sent_today:sent,can_send_now:!sendBlock(),why_not:sendBlock(),integration_checks:checks,scan:{running:!!scanStarted&&elapsed<15,new:scanStarted?Math.min(4,Math.floor(elapsed/3)):0,relevant:scanStarted?Math.min(3,Math.floor(elapsed/4)):0,log:scanStarted?['Searching staffing opportunities',elapsed>=15?'Scan complete (simulation).':'Analyzing mock search results']:[],started:scanStarted?new Date(scanStarted).toISOString():'',finished:scanStarted&&elapsed>=15?new Date(scanStarted+15000).toISOString():''}});}
+if(p==='/api/opportunities'&&m==='GET')return reply(mockPipeline());
+const salesMatch=p.match(/^\/api\/opportunities\/(\d+)$/);
+if(salesMatch){
+  const lead=signals.find(item=>item.id===Number(salesMatch[1]));
+  if(!lead)return err('Lead not found.',404);
+  const current=mockDeal(lead);
+  if(m==='GET')return reply(current);
+  if(m==='PUT'){
+    if(b.version!==current.version)return err('Someone else updated this opportunity. Reopen it before saving.',409);
+    if(!['qualified','in_conversation','proposal','won','lost'].includes(b.stage))return err('Choose a valid sales stage.');
+    salesDeals.set(lead.id,{...b,version:current.version+1});
+    auditAdd('sales_update',null,'Lead #'+lead.id+' stage '+b.stage);
+    return reply(mockDeal(lead));
+  }
+}
 if(p==='/api/signals'&&m==='GET'){const st=url.searchParams.get('status')||'open',tier=url.searchParams.get('tier'),q=url.searchParams.get('q')?.toLowerCase();return reply(signals.filter(s=>(st==='all'||(st==='open'?['new','drafted'].includes(s.status):s.status===st))&&(!tier||s.tier===tier)&&(!q||JSON.stringify(s).toLowerCase().includes(q))).map(s=>({...s,draft_id:drafts.find(d=>d.signal_id===s.id&&['pending','approved'].includes(d.status))?.id||null})));}
 if(p==='/api/signals/paste'&&m==='POST'){let ids=[];for(const text of String(b.text||'').split('\n---\n')){const t=text.trim();if(t.length<15||signals.some(s=>s.requirement===t||b.url&&s.url===b.url))continue;const s=sample(nextSignal++,'Unverified company','',t,'C',45,'staffing_requirement','Staffing requirement','Unknown','');s.url=b.url||'';s.breakdown={type:25,skills:0,contact:0,timing:5,region:5,confidence:10};signals.push(s);ids.push(s.id);}return ids.length?reply({ids}):err('Nothing new to add. The text was empty, too short, or already in the portal.');}
 if(p==='/api/scan'&&m==='POST'){if(scanStarted&&Date.now()-scanStarted<15000)return reply({started:false});scanStarted=Date.now();return reply({started:true});}

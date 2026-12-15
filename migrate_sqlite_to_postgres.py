@@ -9,7 +9,7 @@ from pathlib import Path
 import config
 import store
 
-TABLES = ('signals', 'drafts', 'suppression', 'kv', 'audit', 'processed_replies')
+TABLES = ('signals', 'drafts', 'suppression', 'kv', 'audit', 'processed_replies', 'sales_opportunities')
 IDENTITIES = ('signals', 'drafts', 'audit')
 
 
@@ -74,11 +74,7 @@ def main():
         raise RuntimeError('Set a freshly rotated SECRET_KEY before importing.')
     with store.transaction() as c:
         # Creating schema and copying data in one transaction: rollback on error.
-        for statement in store.PG_SCHEMA.split(';'):
-            if statement.strip(): c.execute(statement)
-        for name, kind in store.DRAFT_COLUMNS:
-            c.execute(f'ALTER TABLE drafts ADD COLUMN IF NOT EXISTS {name} {kind}')
-        c.execute('CREATE INDEX IF NOT EXISTS draft_queue ON drafts(status,approved_at)')
+        store.init_pg_schema(c)
         counts = copy_data(c, data)
     print('Migration committed; exact record comparisons passed:', counts)
     print('Keep the SQLite backup. Reconcile any interrupted sends before enabling live mode.')

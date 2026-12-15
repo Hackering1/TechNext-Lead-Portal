@@ -57,6 +57,7 @@ function LeadDetail({lead,portal,onClose,onRefresh}){
     <h3>Outreach contact and lead record</h3>
     <div className="form-grid">{Object.entries(fields).map(([k,label])=><Field key={k} label={label} type={k==='contact_email'?'email':'text'} value={form[k]} onChange={e=>{setForm(f=>({...f,[k]:e.target.value}));setDirty(true);}}/>)}</div>
     <div className="button-row">
+      <a className="button secondary" href={`#pipeline?lead=${lead.id}`}>Track in sales pipeline</a>
       <Button reason={reason||(dirty?'Save changes first.':!lead.domain?'Waiting for a company website.':!portal.status?.apollo?'Apollo is not configured.':'')} onClick={()=>a.run(async()=>{const r=await post(`/api/signals/${lead.id}/find_contact`);await onRefresh();return r.name?`Contact lookup: ${r.name}. Contact fields refreshed.`:'No contact found.';})}><Icon name="search" size={16}/> Find company contact</Button>
       <Button reason={reason||(dirty?'Save changes first.':'')} onClick={()=>setConfirm({title:'Generate outreach draft?',text:'This may replace an existing pending draft and consume AI quota. No email will be approved or sent.',run:async()=>{if(await a.run(async()=>{const r=await post(`/api/signals/${lead.id}/draft`);await onRefresh();return `Draft #${r.draft_id} ready for review.`;}))setConfirm(null);}})}><Icon name="spark" size={16}/> Write pitch</Button>
       <Button reason={reason} onClick={async()=>{if(await a.run(async()=>{await patch(`/api/signals/${lead.id}`,{status:'ignored'});await onRefresh();}))onClose();}}>Ignore</Button>

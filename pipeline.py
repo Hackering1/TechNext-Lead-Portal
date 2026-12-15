@@ -443,11 +443,16 @@ def make_draft(signal_id):
         raise ValueError("Signal not found")
     locked_query = "SELECT 1 FROM drafts WHERE signal_id=? AND status IN ('approved','sending','uncertain')"
     locked_message = "This lead already has an approved or interrupted draft. Resolve it before writing another."
+    closed_query = "SELECT 1 FROM sales_opportunities WHERE signal_id=? AND stage IN ('won','lost')"
+    if store.one(closed_query, (signal_id,)):
+        raise DraftConflict("This sales opportunity is closed.")
     if store.one(locked_query, (signal_id,)):
         raise DraftConflict(locked_message)
     sig = _sig_for_scoring(row)
     subject, body, notes = agent.draft(sig)
     with store.transaction() as c:
+        if c.execute(closed_query, (signal_id,)).fetchone():
+            raise DraftConflict("This sales opportunity is closed.")
         if c.execute(locked_query, (signal_id,)).fetchone():
             raise DraftConflict(locked_message)
         current = c.execute("SELECT * FROM signals WHERE id=?", (signal_id,)).fetchone()

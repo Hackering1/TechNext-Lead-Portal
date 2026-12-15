@@ -53,7 +53,10 @@ def identity(d):
 
 
 def joined(c, did):
-    r = c.execute('SELECT d.*,s.company,s.domain,s.signal_type FROM drafts d LEFT JOIN signals s ON s.id=d.signal_id WHERE d.id=?',(did,)).fetchone()
+    r = c.execute("""SELECT d.*, s.company, s.domain, s.signal_type, o.stage AS sales_stage
+                     FROM drafts d LEFT JOIN signals s ON s.id=d.signal_id
+                     LEFT JOIN sales_opportunities o ON o.signal_id=d.signal_id
+                     WHERE d.id=?""", (did,)).fetchone()
     return dict(r) if r else None
 
 
@@ -90,6 +93,7 @@ def _cooldown(c,d,m):
 
 
 def _validate(c,d,m):
+    if d.get("sales_stage") in ("won", "lost"): return "This sales opportunity is closed."
     if not EMAIL_OK.fullmatch(d.get('to_email') or ''): return 'Add a valid recipient email first.'
     if not (d.get('subject') or '').strip() or len((d.get('body') or '').strip()) < 40: return 'Subject and body are required.'
     if not m and not config.flag('EXTERNAL_OUTREACH_ENABLED'):
