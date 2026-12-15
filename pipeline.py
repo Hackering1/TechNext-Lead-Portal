@@ -7,6 +7,7 @@ import time
 import agent
 import config
 import domain_discovery
+import notice_reader
 import rss_discovery
 import sources
 import store
@@ -31,10 +32,13 @@ def signal_view(row):
     except ValueError:
         r["breakdown"] = {}
     r["type_label"] = agent.TYPE_LABEL.get(r.get("signal_type"), "Other")
-    notice = r.pop("raw_text", None) or ""
-    r["notice_contact"] = agent.notice_contact(notice)
-    if r.get("source") and r["source"] != "paste" and notice:
-        r["notice_title"] = notice.split("\n", 1)[0].strip()[:300]
+    raw = r.pop("raw_text", None) or ""
+    metadata = json.loads(r.pop("notice", None) or "{}")
+    r["notice_contact"] = metadata["contact"] if "contact" in metadata else agent.notice_contact(raw)
+    r["notice_format"] = metadata.get("format", "pasted" if r.get("source") == "paste" else "excerpt")
+    r["notice_url"] = metadata.get("url") or r.get("url")
+    if r.get("source") and r["source"] != "paste" and raw:
+        r["notice_title"] = raw.split("\n", 1)[0].strip()[:300]
     return r
 
 
@@ -50,7 +54,15 @@ def rescore(signal_id):
     store.run("UPDATE signals SET score=?, tier=?, breakdown=? WHERE id=?", (total, tier, json.dumps(bd), signal_id))
 
 
-def ingest(text, url="", source="paste", keep_irrelevant=False):
+def _notice_metadata(notice, analysis):
+    return json.dumps({
+        "format": notice["format"] if notice else "excerpt",
+        "url": notice["url"] if notice else "",
+        "contact": analysis["notice_contact"],
+    })
+
+
+def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, automatic=False):
     """Stores one signal. Returns its id, or None if it was already seen."""
     text = (text or "").strip()
     if len(text) < 15:
@@ -58,18 +70,21 @@ def ingest(text, url="", source="paste", keep_irrelevant=False):
     key = store.make_key(url, text)
     if store.signal_exists(url, text, key):
         return None
-    a = agent.analyze(text, url)
+    a = agent.analyze(notice["text"] if notice else text, notice["url"] if notice else url,
+                      require_buyer=automatic)
     sig = dict(a)
     total, tier, bd = agent.score(sig)
     status = "new" if (a["relevant"] or keep_irrelevant) else "ignored"
     sid = store.run(
         """INSERT INTO signals(key,source,url,raw_text,found_at,status,signal_type,company,domain,requirement,
            roles,skills,location,contact_name,contact_title,contact_email,deadline,urgency,confidence,
-           score,tier,breakdown,analysis_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO NOTHING""",
+           score,tier,breakdown,analysis_mode,notice) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO NOTHING""",
         (key, source, url, text[:8000], store.now(), status, a["signal_type"], a["company"], a["domain"],
          a["requirement"], json.dumps(a["roles"]), json.dumps(a["skills"]), a["location"], a["contact_name"],
          a["contact_title"], a["contact_email"], a["deadline"], a["urgency"], a["confidence"], total, tier,
-         json.dumps(bd), a["analysis_mode"]))
+         json.dumps(bd), a["analysis_mode"], _notice_metadata(notice, a) if notice else None))
+    if sid and automatic and a["supplier_page"]:
+        scan_state["vendor_pages_filtered"] = scan_state.get("vendor_pages_filtered", 0) + 1
     return sid or None
 
 
@@ -87,6 +102,66 @@ def ingest_paste(text, url=""):
 def _log(msg):
     scan_state["log"].append(msg)
     scan_state["log"] = scan_state["log"][-40:]
+
+
+def public_notice_reading_enabled():
+    return config.flag("READ_PUBLIC_NOTICES", config.flag("RENDER") and config.flag("RENDER_STAGING", True))
+
+
+def _read_scan_notice(reader, url):
+    notice = reader.read(url)
+    if notice:
+        scan_state["notices_read"] += 1
+        if notice["format"] == "pdf":
+            scan_state["pdf_notices_read"] += 1
+    else:
+        scan_state["notices_unavailable"] += 1
+    return notice
+
+
+def _review_existing_notices(reader):
+    after = int(store.kv_get("discovery_notice_cursor", "0"))
+    candidates = store.rows("""
+        SELECT id, url, requirement, roles, skills, deadline FROM signals AS s
+        WHERE s.status='new' AND s.notice IS NULL AND s.source <> 'paste' AND s.url <> ''
+          AND NOT EXISTS (SELECT 1 FROM drafts WHERE signal_id=s.id)
+        ORDER BY CASE WHEN s.id > ? THEN 0 ELSE 1 END, s.id LIMIT 6
+    """, (after,))
+    for row in candidates:
+        sid = row["id"]
+        store.kv_set("discovery_notice_cursor", str(sid))
+        notice = _read_scan_notice(reader, row["url"])
+        if not notice:
+            continue
+        analysis = agent.analyze(notice["text"], notice["url"], require_buyer=True)
+        metadata = _notice_metadata(notice, analysis)
+        updated = False
+        filtered = False
+        with store.transaction() as c:
+            current = c.execute("SELECT * FROM signals WHERE id=?", (sid,)).fetchone()
+            if (not current or current["notice"] is not None or current["status"] != "new"
+                    or any(current[key] != row[key] for key in ("url", "requirement", "roles", "skills", "deadline"))
+                    or c.execute("SELECT 1 FROM drafts WHERE signal_id=?", (sid,)).fetchone()):
+                continue
+            if analysis["supplier_page"]:
+                c.execute("UPDATE signals SET status='ignored', notice=? WHERE id=?", (metadata, sid))
+                store.audit(c, "discovery", "vendor_page_filtered", detail=f"Lead #{sid}: supplier services page")
+                filtered = True
+            elif analysis["relevant"]:
+                c.execute("""
+                    UPDATE signals SET notice=?, requirement=?, roles=?, skills=?, deadline=?
+                    WHERE id=?
+                """, (metadata, analysis["requirement"] or row["requirement"],
+                      json.dumps(analysis["roles"]) if analysis["roles"] else row["roles"],
+                      json.dumps(analysis["skills"]) if analysis["skills"] else row["skills"],
+                      analysis["deadline"] or row["deadline"], sid))
+                updated = True
+        if filtered:
+            scan_state["vendor_pages_filtered"] += 1
+            _log(f"Lead #{sid}: filtered a supplier services page.")
+        if updated:
+            rescore(sid)
+            _log(f"Lead #{sid}: read original notice ({notice['format'].upper()}).")
 
 
 def domain_lookup_budget():
@@ -176,9 +251,13 @@ def scan(max_new=60, _reserved=False):
         max_new = max(1, min(60, max_new))
         have_brave = bool(config.get("BRAVE_API_KEY"))
         empty_topics = []
+        reader = notice_reader.NoticeReader() if public_notice_reading_enabled() else None
+        notice_budget = 18
+        if reader:
+            _review_existing_notices(reader)
 
         def collect(results, label, ceiling, fetch_pages=False, published=None):
-            nonlocal done, successful_sources
+            nonlocal done, successful_sources, notice_budget
             fresh = 0
             for res in results:
                 if done >= ceiling:
@@ -189,11 +268,15 @@ def scan(max_new=60, _reserved=False):
                 if store.signal_exists(res["url"], "", key):
                     continue
                 text = res["title"] + "\n" + res["snippet"]
-                if fetch_pages and config.flag("FETCH_PAGES",False) and not sources.is_linkedin(res["url"]):
+                notice = None
+                if reader and notice_budget and not sources.is_linkedin(res["url"]):
+                    notice_budget -= 1
+                    notice = _read_scan_notice(reader, res["url"])
+                elif not reader and fetch_pages and config.flag("FETCH_PAGES",False) and not sources.is_linkedin(res["url"]):
                     page = sources.fetch_page(res["url"])
                     if page:
                         text += "\n" + page
-                sid = ingest(text,res["url"],label)
+                sid = ingest(text, res["url"], label, notice=notice, automatic=True)
                 if not sid:
                     continue
                 done += 1
@@ -265,6 +348,8 @@ def _begin_scan():
     scan_state.update(running=True, log=[], new=0, relevant=0, domains_saved=0,
                       domain_lookups=0, domains_review=0, domains_unmatched=0,
                       rss_empty_feeds=0, rss_fallback_searches=0, errors=0,
+                      notices_read=0, pdf_notices_read=0, notices_unavailable=0,
+                      vendor_pages_filtered=0,
                       started=store.now(), finished="", outcome=None)
 
 

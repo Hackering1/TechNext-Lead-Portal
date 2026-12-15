@@ -1,0 +1,173 @@
+"""Bounded, text-only reading of public HTTPS notices during discovery."""
+import http.client
+import ipaddress
+import os
+import re
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import urllib.robotparser
+from pathlib import Path
+from urllib.parse import quote, urljoin, urlsplit
+
+from sources import UA, is_linkedin
+
+MAX_BODY = 5 * 1024 * 1024
+MAX_TEXT = 100_000
+_TLS = ssl.create_default_context()
+_REDIRECTS = {301, 302, 303, 307, 308}
+_NOTICE_LINK = re.compile(r"\b(?:notice|tender|bid documents?|rfp|rfq|notification|scope of work)\b", re.I)
+
+
+class _PublicConnection(http.client.HTTPSConnection):
+    def __init__(self, host, address, timeout):
+        super().__init__(host, timeout=timeout)
+        self.address = address
+
+    def connect(self):
+        # Connect to the validated address and still verify TLS for the original hostname.
+        raw = socket.create_connection((self.address, 443), self.timeout)
+        try:
+            self.sock = _TLS.wrap_socket(raw, server_hostname=self.host)
+        except OSError:
+            raw.close()
+            raise
+
+
+def _origin(url):
+    p = urlsplit(url)
+    if (p.scheme != "https" or not p.hostname or p.port not in (None, 443)
+            or p.username is not None or p.password is not None or is_linkedin(url)):
+        raise ValueError("Unsupported notice URL")
+    host = p.hostname.encode("idna").decode("ascii")
+    if "." not in host or ":" in host:
+        raise ValueError("A public hostname is required")
+    return p, host
+
+
+def _address(host):
+    records = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    addresses = [ipaddress.ip_address(record[4][0]) for record in records]
+    if not addresses or any(not address.is_global or address.is_multicast or address.is_reserved
+                            or getattr(address, "ipv4_mapped", None) for address in addresses):
+        raise ValueError("Notice hostname did not resolve exclusively to public addresses")
+    return str(next((addr for addr in addresses if addr.version == 4), addresses[0]))
+
+
+def _request(url, limit):
+    parts, host = _origin(url)
+    address = _address(host)
+    path = quote(parts.path or "/", safe="/%:@!$&'()*+,;=-._~")
+    if parts.query:
+        path += "?" + quote(parts.query, safe="/%:@!$&'()*+,;=?-._~")
+    conn = _PublicConnection(host, address, timeout=6)
+    try:
+        conn.request("GET", path, headers={
+            "User-Agent": UA, "Accept": "text/html, application/pdf, text/plain",
+            "Accept-Encoding": "identity",
+        })
+        response = conn.getresponse()
+        status, headers = response.status, dict((k.lower(), v) for k, v in response.getheaders())
+        if status != 200:
+            return status, headers, b""
+        if headers.get("content-encoding", "identity").lower() != "identity":
+            raise ValueError("Unsupported response compression")
+        if int(headers.get("content-length", "0")) > limit:
+            raise ValueError("Notice exceeds download limit")
+        deadline = time.monotonic() + 10
+        body = bytearray()
+        while len(body) <= limit:
+            if time.monotonic() > deadline:
+                raise TimeoutError("Notice download timed out")
+            chunk = response.read1(min(65536, limit + 1 - len(body)))
+            if not chunk:
+                return status, headers, bytes(body)
+            body.extend(chunk)
+        raise ValueError("Notice exceeds download limit")
+    finally:
+        conn.close()
+
+
+def _pdf_text(body):
+    worker = Path(__file__).with_name("notice_pdf.py")
+    environment = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT", "LANG", "TMP", "TEMP")
+                   if name in os.environ}
+    result = subprocess.run([sys.executable, str(worker)], input=body, capture_output=True,
+                            timeout=10, check=True, env=environment)
+    return result.stdout.decode("utf-8").strip()[:MAX_TEXT]
+
+
+def _html_text(body, url):
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(body, "html.parser")
+    for tag in soup.select("script, style, noscript, template, nav, header, footer, aside, form"):
+        tag.decompose()
+    outer = soup.body or soup
+    main = outer.find("main") or outer.find("article") or outer
+    linked = set()
+    for link in main.find_all("a", href=True, limit=100):
+        target = urljoin(url, link["href"])
+        try:
+            parts, host = _origin(target)
+        except (ValueError, UnicodeError):
+            continue
+        if (host == _origin(url)[1] and parts.path.lower().endswith(".pdf")
+                and _NOTICE_LINK.search(link.get_text(" ", strip=True) + " " + parts.path)):
+            linked.add(target)
+    text = main.get_text("\n", strip=True)[:MAX_TEXT]
+    return text, linked.pop() if len(linked) == 1 else ""
+
+
+class NoticeReader:
+    def __init__(self):
+        self.robots = {}
+
+    def _allowed(self, url):
+        _, host = _origin(url)
+        if host not in self.robots:
+            bot = urllib.robotparser.RobotFileParser()
+            status, _, body = _request(f"https://{host}/robots.txt", 128 * 1024)
+            if status in (404, 410):
+                bot.allow_all = True
+            elif status == 200:
+                bot.parse(body.decode("utf-8", errors="replace").splitlines())
+            else:
+                bot.disallow_all = True
+            self.robots[host] = bot
+        return self.robots[host].can_fetch(UA, url)
+
+    def _read(self, url, follow_pdf=True):
+        for _ in range(3):
+            if not self._allowed(url):
+                return None
+            status, headers, body = _request(url, MAX_BODY)
+            if status in _REDIRECTS and headers.get("location"):
+                url = urljoin(url, headers["location"])
+                continue
+            if status != 200:
+                return None
+            mime = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if mime == "application/pdf" or body.startswith(b"%PDF-"):
+                text = _pdf_text(body)
+                return {"text": text, "url": url, "format": "pdf"} if text else None
+            if mime in ("text/html", "application/xhtml+xml"):
+                text, attachment = _html_text(body, url)
+                if follow_pdf and attachment:
+                    pdf = self.read(attachment, follow_pdf=False)
+                    if pdf and pdf["format"] == "pdf":
+                        return pdf
+                return {"text": text, "url": url, "format": "html"} if text else None
+            if mime == "text/plain":
+                text = body.decode("utf-8", errors="replace").strip()[:MAX_TEXT]
+                return {"text": text, "url": url, "format": "text"} if text else None
+            return None
+        return None
+
+    def read(self, url, follow_pdf=True):
+        try:
+            return self._read(url, follow_pdf)
+        except (OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError):
+            return None

@@ -428,6 +428,79 @@ class HybridDiscoveryChecks(unittest.TestCase):
         self.assertNotIn('raw_text', view)
         self.assertEqual(pipeline.signal_view({'raw_text': 'Tender 987654321 closes 2026-12-20'})['notice_contact'], {})
 
+    def test_full_notice_reads_requirement_and_contact_beyond_the_search_excerpt(self):
+        from agent import analyze
+        title = "Tender notice for a data engineering migration and Power BI project."
+        project = "\nScope of work: migrate the district data warehouse and build Power BI dashboards.\n"
+        contact = "\nProject contact: Priya Patel; Designation: Procurement Officer\nEmail: bids@agency.test; Phone: +91 40 1234 5678"
+        document = title + ("\nTerms and conditions for bidders." * 400) + project + contact
+        response = {"relevant": True, "signal_type": "project_work", "company": "District Authority",
+                    "requirement": "Migrate the district data warehouse and build Power BI dashboards.",
+                    "buyer_evidence": title, "contact_name": "Priya Patel", "contact_title": "Procurement Officer",
+                    "contact_email": "bids@agency.test", "contact_phone": "+91 40 1234 5678",
+                    "contact_evidence": contact.strip()}
+        with patch("agent.llm_json", return_value=response) as model:
+            result = analyze(document, require_buyer=True)
+        self.assertIn("migrate the district data warehouse", model.call_args.args[1])
+        self.assertIn("bids@agency.test", model.call_args.args[1])
+        self.assertTrue(result["relevant"])
+        self.assertIn("Power BI", result["requirement"])
+        self.assertEqual(result["notice_contact"], {"name": "Priya Patel", "title": "Procurement Officer",
+                                                   "email": "bids@agency.test", "phone": "+91 40 1234 5678"})
+
+    def test_supplier_page_is_filtered_even_when_the_model_calls_it_relevant(self):
+        doc = "IT Staffing Service Offerings. Trigent offers ready-to-deploy data engineering staffing resources."
+        with patch("agent.llm_json", return_value={"relevant": True, "signal_type": "staffing_requirement"}):
+            result = pipeline.agent.analyze(doc, require_buyer=True)
+        self.assertTrue(result["supplier_page"])
+        self.assertFalse(result["relevant"])
+        self.assertEqual(result["notice_contact"], {})
+
+    def test_scan_rechecks_existing_supplier_and_reads_new_original_pdf(self):
+        vendor_url = "https://supplier.example.org/it-staffing-services/"
+        pdf_url = "https://agency.example.org/bids/data-migration.pdf"
+        vendor_id = store.run("INSERT INTO signals(status,source,url,requirement) VALUES(?,?,?,?)",
+                              ("new", "Brave fallback", vendor_url, "Ready-to-deploy staffing services"))
+        supplier = {"text": "IT Staffing Service Offerings. We provide data engineering staffing.",
+                    "url": vendor_url, "format": "html"}
+        buyer = {"text": "Company: District Authority\nRequest for proposals: data engineering and Power BI migration.\n"
+                         "Project contact: Priya Patel; Designation: Procurement Officer\n"
+                         "Email: bids@agency.test; Phone: +91 40 1234 5678",
+                 "url": pdf_url, "format": "pdf"}
+        results = [{"url": pdf_url, "title": "Open notice 123", "snippet": "Details in PDF."}]
+        with patch.dict(os.environ, {"BRAVE_API_KEY": "mock", "READ_PUBLIC_NOTICES": "1",
+                                     "DOMAIN_AUTO_DISCOVERY": "0"}), patch(
+            "config.queries", return_value=[{"q": "data engineering", "label": "Brave"}]
+        ), patch("sources.web_search", return_value=results), patch(
+            "notice_reader.NoticeReader.read", side_effect=[supplier, buyer]
+        ):
+            pipeline.scan()
+        self.assertEqual(pipeline.scan_state["vendor_pages_filtered"], 1)
+        self.assertEqual(pipeline.scan_state["pdf_notices_read"], 1)
+        self.assertEqual(store.one("SELECT status FROM signals WHERE id=?", (vendor_id,))["status"], "ignored")
+        view = pipeline.signal_view(store.one("SELECT * FROM signals WHERE url=?", (pdf_url,)))
+        self.assertEqual(view["status"], "new")
+        self.assertEqual(view["notice_format"], "pdf")
+        self.assertEqual(view["notice_url"], pdf_url)
+        self.assertEqual(view["notice_contact"]["email"], "bids@agency.test")
+        self.assertEqual(view["notice_contact"]["phone"], "+91 40 1234 5678")
+
+    def test_notice_reader_selects_the_linked_pdf_from_the_same_publisher(self):
+        import notice_reader
+        url = "https://agency.example.org/notices/42"
+        pdf_url = "https://agency.example.org/files/procurement-notice.pdf"
+        page = b'<main><h1>Tender</h1><a href="/files/procurement-notice.pdf">Tender notice PDF</a></main>'
+        replies = [(404, {}, b""), (200, {"content-type": "text/html"}, page),
+                   (200, {"content-type": "application/pdf"}, b"%PDF-1.7")]
+        with patch("notice_reader._request", side_effect=replies) as request, patch(
+            "notice_reader._pdf_text", return_value="Request for proposals: data engineering migration."
+        ):
+            notice = notice_reader.NoticeReader().read(url)
+        self.assertEqual(notice["url"], pdf_url)
+        self.assertEqual(notice["format"], "pdf")
+        self.assertEqual([call.args[0] for call in request.call_args_list],
+                         ["https://agency.example.org/robots.txt", url, pdf_url])
+
     def test_alert_status_explains_missing_and_invalid_urls_without_exposing_them(self):
         import rss_discovery
         with patch.dict(os.environ, {'GOOGLE_ALERTS_ENABLED': '0', 'RSS_VENDOR_EMPANELMENT': '',
