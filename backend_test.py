@@ -205,6 +205,46 @@ class HybridDiscoveryChecks(unittest.TestCase):
             with self.assertRaises(ValueError): rss.fetch('http://localhost/feed')
             get.assert_not_called()
 
+    def test_rss_uses_first_usable_alternate_link(self):
+        import rss_discovery as rss
+        data = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+            <title>IT staffing vendor needed</title>
+            <link rel="self" href="https://www.google.com/alerts/entry"/>
+            <link rel="alternate" href=""/>
+            <link rel="alternate" href="https://company.com/notice"/>
+            <link rel="alternate" href="https://company.com/other"/>
+        </entry></feed>"""
+        self.assertEqual([result['url'] for result in rss.parse(data)], ['https://company.com/notice'])
+
+    def test_scan_outcome_distinguishes_provider_failures_from_empty_results(self):
+        feed_error = RuntimeError('provider unavailable')
+        with patch.dict(os.environ, {'BRAVE_API_KEY': ''}), patch(
+            'rss_discovery.configured', return_value=[('Staffing', 'one'), ('Vendors', 'two')]
+        ), patch('rss_discovery.fetch') as fetch:
+            for responses, outcome, errors in (
+                ([feed_error, feed_error], 'failed', 2),
+                ([feed_error, []], 'partial', 1),
+                ([[], []], 'completed', 0),
+            ):
+                with self.subTest(outcome=outcome):
+                    fetch.side_effect = responses
+                    pipeline.scan()
+                    self.assertEqual(pipeline.scan_state['outcome'], outcome)
+                    self.assertEqual(pipeline.scan_state['errors'], errors)
+                    self.assertEqual(pipeline.scan_state['new'], 0)
+                    self.assertFalse(pipeline.scan_state['running'])
+                    self.assertTrue(pipeline.scan_state['finished'])
+
+    def test_automatic_website_matching_requires_brave_and_positive_budget(self):
+        with patch.dict(os.environ, {'DOMAIN_AUTO_DISCOVERY': '1', 'BRAVE_API_KEY': ''}):
+            self.assertEqual(pipeline.domain_lookup_budget(), 0)
+        with patch.dict(os.environ, {'DOMAIN_AUTO_DISCOVERY': '1', 'BRAVE_API_KEY': 'mock',
+                                     'DOMAIN_LOOKUPS_PER_SCAN': '0'}):
+            self.assertEqual(pipeline.domain_lookup_budget(), 0)
+        with patch.dict(os.environ, {'DOMAIN_AUTO_DISCOVERY': '1', 'BRAVE_API_KEY': 'mock',
+                                     'DOMAIN_LOOKUPS_PER_SCAN': '99'}):
+            self.assertEqual(pipeline.domain_lookup_budget(), 10)
+
     def test_rss_only_scan_deduplicates_and_does_not_fetch_pages(self):
         result={'url':'https://company.com/notice','title':'IT staffing vendor requirement','snippet':'Data engineering procurement'}
         with patch.dict(os.environ,{'BRAVE_API_KEY':'','OPENAI_API_KEY':''}),patch('rss_discovery.configured',return_value=[('Vendor','unused')]),patch('rss_discovery.fetch',return_value=[result,result]),patch('sources.web_search') as search,patch('sources.fetch_page') as fetch,patch('sources.apollo_find_people') as people:

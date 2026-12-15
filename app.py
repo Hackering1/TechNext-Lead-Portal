@@ -155,7 +155,7 @@ def status():
         role=role(), user=actor(), live_blocker=security.live_blocker(),
         integration_checks=diagnostics.status(),
         scan=pipeline.scan_state, rss=rss_discovery.status(),
-        domain_auto=config.flag('DOMAIN_AUTO_DISCOVERY',True),
+        domain_auto=bool(pipeline.domain_lookup_budget()),
     )
 
 

@@ -85,6 +85,12 @@ def _log(msg):
     scan_state["log"] = scan_state["log"][-40:]
 
 
+def domain_lookup_budget():
+    if not config.flag("DOMAIN_AUTO_DISCOVERY", True) or not config.get("BRAVE_API_KEY"):
+        return 0
+    return min(10, max(0, config.num("DOMAIN_LOOKUPS_PER_SCAN", 5)))
+
+
 def discover_domain(signal_id, actor="operator"):
     """Save a unique high match only for an unchanged, open lead without contacts/drafts."""
     row = store.one("SELECT * FROM signals WHERE id=?", (signal_id,))
@@ -119,17 +125,19 @@ def discover_domain(signal_id, actor="operator"):
 
 def scan(max_new=60, _reserved=False):
     """Hybrid scan with bounded new items and optional website discovery."""
-    if not _reserved and not _scan_lock.acquire(blocking=False):
-        return
-    scan_state.update(running=True, log=[], new=0, relevant=0, domains_saved=0,
-                      domain_lookups=0, errors=0, started=store.now(), finished="")
+    if not _reserved:
+        if not _scan_lock.acquire(blocking=False):
+            return
+        _begin_scan()
+    successful_sources = 0
+    outcome = "failed"
     try:
         done = 0
         max_new = max(1, min(60, max_new))
-        domain_budget = min(10,max(0,config.num("DOMAIN_LOOKUPS_PER_SCAN",5))) if config.flag("DOMAIN_AUTO_DISCOVERY",True) and config.get("BRAVE_API_KEY") else 0
+        domain_budget = domain_lookup_budget()
 
         def collect(results, label, ceiling, fetch_pages=False):
-            nonlocal done, domain_budget
+            nonlocal done, domain_budget, successful_sources
             fresh = 0
             for res in results:
                 if done >= ceiling:
@@ -161,8 +169,10 @@ def scan(max_new=60, _reserved=False):
                             if result["status"] == "saved":
                                 scan_state["domains_saved"] += 1
                         except (ValueError,LookupError):
+                            scan_state["errors"] += 1
                             _log("Website lookup unavailable for a new lead; manual review possible.")
             _log(f"{label}: {len(results)} results, {fresh} new")
+            successful_sources += 1
 
         # Reserve part of the global budget for Brave when both sources are enabled.
         rss_limit = max_new//2 if config.get("BRAVE_API_KEY") else max_new
@@ -187,24 +197,34 @@ def scan(max_new=60, _reserved=False):
                     _log(q["label"]+": search failed; check provider quota")
                     continue
                 collect(results,q["label"],max_new,True)
+        if successful_sources:
+            outcome = "partial" if scan_state["errors"] else "completed"
+        elif not scan_state["errors"]:
+            _log("No discovery sources were run. Check the search and feed configuration.")
     except Exception:
         scan_state["errors"] += 1
         _log("Scan interrupted; see configuration and try again.")
     finally:
-        scan_state.update(running=False, finished=store.now())
+        scan_state.update(running=False, finished=store.now(), outcome=outcome)
         _scan_lock.release()
+
+
+def _begin_scan():
+    scan_state.update(running=True, log=[], new=0, relevant=0, domains_saved=0,
+                      domain_lookups=0, errors=0, started=store.now(), finished="", outcome=None)
 
 
 def scan_in_background():
     # Reserve before starting the thread to avoid accepting two rapid clicks.
     if not _scan_lock.acquire(blocking=False):
         return False
-    scan_state.update(running=True, log=[], new=0, relevant=0, domains_saved=0,
-                      domain_lookups=0, errors=0, started=store.now(), finished="")
     try:
+        _begin_scan()
         threading.Thread(target=scan,kwargs={"_reserved":True},daemon=True).start()
     except Exception:
-        scan_state["running"] = False
+        _log("Discovery could not start. Try again.")
+        scan_state.update(running=False, finished=store.now(), outcome="failed")
+        scan_state["errors"] += 1
         _scan_lock.release()
         raise
     return True

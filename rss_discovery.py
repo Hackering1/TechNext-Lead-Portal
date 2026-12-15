@@ -74,8 +74,9 @@ def parse(data, limit=20):
         raise ValueError('Expected Google Alerts Atom feed')
     out, seen = [], set()
     for entry in root.findall(ATOM + 'entry'):
-        url = next((_link(x.get('href','')) for x in entry.findall(ATOM+'link')
-                    if x.get('rel','alternate') == 'alternate'), '')
+        alternate_links = (_link(link.get('href', '')) for link in entry.findall(ATOM + 'link')
+                           if link.get('rel', 'alternate') == 'alternate')
+        url = next(filter(None, alternate_links), '')
         title = _clean(entry.findtext(ATOM+'title'))[:300]
         summary = _clean(entry.findtext(ATOM+'content') or entry.findtext(ATOM+'summary'))[:3000]
         if not url or url in seen or len(title+' '+summary) < 15:
