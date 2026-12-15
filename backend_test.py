@@ -245,6 +245,58 @@ class HybridDiscoveryChecks(unittest.TestCase):
                                      'DOMAIN_LOOKUPS_PER_SCAN': '99'}):
             self.assertEqual(pipeline.domain_lookup_budget(), 10)
 
+    def test_discovery_matches_older_websites_even_with_no_new_results(self):
+        first = store.run("INSERT INTO signals(company,status) VALUES(?,'new')", ('No match Ltd',))
+        second = store.run("INSERT INTO signals(company,status) VALUES(?,'new')", ('CSIR CCMB',))
+        fixed = store.run("INSERT INTO signals(company,domain,status) VALUES(?,?,'new')",
+                          ('Existing Ltd', 'existing.com'))
+        candidate = {'domain': 'ccmb.res.in', 'confidence': 'high'}
+        with patch.dict(os.environ, {'BRAVE_API_KEY': 'mock', 'DOMAIN_AUTO_DISCOVERY': '1',
+                                     'DOMAIN_LOOKUPS_PER_SCAN': '1'}), patch(
+            'config.queries', return_value=[{'q': 'staffing', 'label': 'Staffing'}]
+        ), patch('sources.web_search', return_value=[]), patch(
+            'domain_discovery.lookup', side_effect=[[], [candidate]]
+        ) as lookup:
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state['domain_lookups'], 1)
+            self.assertEqual(pipeline.scan_state['domains_saved'], 0)
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state['new'], 0)
+            self.assertEqual(pipeline.scan_state['domains_saved'], 1)
+            self.assertEqual([args[0][0] for args in lookup.call_args_list], ['No match Ltd', 'CSIR CCMB'])
+        self.assertFalse(store.one('SELECT domain FROM signals WHERE id=?', (first,))['domain'])
+        self.assertEqual(store.one('SELECT domain FROM signals WHERE id=?', (second,))['domain'], 'ccmb.res.in')
+        self.assertEqual(store.one('SELECT domain FROM signals WHERE id=?', (fixed,))['domain'], 'existing.com')
+
+    def test_notice_contact_uses_saved_notice_and_keeps_outreach_contact_separate(self):
+        text = (
+            "Tender 987654321 for Data Engineering.\n"
+            "Tender contact: Priya Patel; Designation: Procurement Officer\n"
+            "Email: bids@agency.test; Phone: +91 40 1234 5678\n"
+            "Contact: Alex Smith; Email: other@agency.test"
+        )
+        view = pipeline.signal_view({'source': 'Staffing', 'raw_text': text, 'contact_email': 'company@agency.test'})
+        self.assertEqual(view['notice_contact'], {'name': 'Priya Patel', 'title': 'Procurement Officer',
+                                                  'email': 'bids@agency.test', 'phone': '+91 40 1234 5678'})
+        self.assertEqual(view['contact_email'], 'company@agency.test')
+        self.assertEqual(view['notice_title'], 'Tender 987654321 for Data Engineering.')
+        self.assertNotIn('raw_text', view)
+        self.assertEqual(pipeline.signal_view({'raw_text': 'Tender 987654321 closes 2026-12-20'})['notice_contact'], {})
+
+    def test_alert_status_explains_missing_and_invalid_urls_without_exposing_them(self):
+        import rss_discovery
+        with patch.dict(os.environ, {'GOOGLE_ALERTS_ENABLED': '0', 'RSS_VENDOR_EMPANELMENT': '',
+                                     'RSS_STAFFING_PARTNERSHIPS': 'https://invalid.test/feed',
+                                     'RSS_VENDOR_ONBOARDING': 'https://www.google.com/alerts/feeds/123/456'}):
+            status = rss_discovery.status()
+        self.assertFalse(status['enabled'])
+        self.assertEqual(status['configured'], 0)
+        blank, invalid, saved = status['sources'][:3]
+        self.assertFalse(blank['configured'] or blank['invalid'])
+        self.assertTrue(invalid['invalid'])
+        self.assertTrue(saved['configured'])
+        self.assertNotIn('/123/456', str(status))
+
     def test_rss_only_scan_deduplicates_and_does_not_fetch_pages(self):
         result={'url':'https://company.com/notice','title':'IT staffing vendor requirement','snippet':'Data engineering procurement'}
         with patch.dict(os.environ,{'BRAVE_API_KEY':'','OPENAI_API_KEY':''}),patch('rss_discovery.configured',return_value=[('Vendor','unused')]),patch('rss_discovery.fetch',return_value=[result,result]),patch('sources.web_search') as search,patch('sources.fetch_page') as fetch,patch('sources.apollo_find_people') as people:

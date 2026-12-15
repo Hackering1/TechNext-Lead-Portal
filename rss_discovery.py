@@ -34,9 +34,14 @@ def configured():
 
 
 def status():
-    return {'enabled': config.flag('GOOGLE_ALERTS_ENABLED'),
-            'configured': len(configured()), 'total': len(FEEDS),
-            'sources': [{'label': label, 'configured': valid_feed(config.get(key).strip())} for label, key in FEEDS]}
+    enabled = config.flag('GOOGLE_ALERTS_ENABLED')
+    feeds = []
+    for label, key in FEEDS:
+        url = config.get(key).strip()
+        valid = valid_feed(url)
+        feeds.append({'label': label, 'setting': key, 'configured': valid, 'invalid': bool(url) and not valid})
+    return {'enabled': enabled, 'configured': sum(feed['configured'] for feed in feeds) if enabled else 0,
+            'total': len(feeds), 'sources': feeds}
 
 
 def _clean(text):

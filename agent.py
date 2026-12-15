@@ -25,6 +25,48 @@ GENERIC_LOCAL = {"info", "contact", "sales", "admin", "hello", "support", "offic
                  "inquiries", "mail", "marketing", "careers", "jobs", "noreply", "no-reply"}
 FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "rediffmail.com", "live.com"}
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+NOTICE_CONTACT_RE = re.compile(
+    r"(?im)(?:^|(?<=[.;])\s+)(?:(?:project|tender|bid|procurement|recruitment)\s+)?"
+    r"contact(?:\s+(?:person|officer|name|details))?\s*[:\-]\s*"
+)
+NOTICE_EMAIL_RE = re.compile(r"(?i)\b(?:e-?mail|send (?:applications|proposals|bids|profiles) to)\s*[:\-]?\s*")
+NOTICE_PHONE_RE = re.compile(
+    r"(?i)\b(?:phone(?:\s+(?:no\.?|number))?|tel(?:ephone)?\.?|mobile)\s*[:\-]?\s*"
+    r"(\+?\d[\d(). \t\-]{5,24}\d)(?![\d/-])"
+)
+NOTICE_TITLE_RE = re.compile(r"(?im)(?:^|[;,])\s*(?:title|designation|role)\s*:\s*([^;\n,]{2,90})")
+
+
+def notice_contact(text):
+    """Return the first contact block or explicitly labeled channels in the saved notice."""
+    blocks = list(NOTICE_CONTACT_RE.finditer(text))
+    if blocks:
+        start = blocks[0].end()
+        end = blocks[1].start() if len(blocks) > 1 else len(text)
+        context = re.split(r"\n[ \t]*\n", text[start:end], maxsplit=1)[0][:500]
+    else:
+        context = text
+    contact = {}
+    if blocks:
+        name = re.match(r"(?:(?i:name)\s*:\s*)?([^\W\d_][\w.'’\-]*(?:[ \t]+[^\W\d_][\w.'’\-]*){1,5})\s*(?=[,;\n]|$)", context)
+        if name:
+            contact["name"] = name[1].strip()
+        title = NOTICE_TITLE_RE.search(context)
+        if title:
+            contact["title"] = title[1].strip()
+    email_contexts = [context[m.end():] for m in NOTICE_EMAIL_RE.finditer(context)]
+    email_matches = (EMAIL_RE.match(value) for value in email_contexts)
+    email = next((hit[0] for hit in email_matches if hit), "")
+    if not email and blocks:
+        email = next(iter(EMAIL_RE.findall(context)), "")
+    if email and email.split("@", 1)[0].lower() not in ("no-reply", "noreply"):
+        contact["email"] = email
+    for phone in NOTICE_PHONE_RE.finditer(context):
+        value = phone[1]
+        if 7 <= sum(c.isdigit() for c in value) <= 15 and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            contact["phone"] = value
+            break
+    return contact
 
 SYSTEM_EXTRACT = (
     "You extract structured facts from a web page snippet, tender notice or social post for a data "
