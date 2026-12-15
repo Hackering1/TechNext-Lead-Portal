@@ -34,9 +34,14 @@ def configured():
 
 
 def status():
-    return {'enabled': config.flag('GOOGLE_ALERTS_ENABLED'),
-            'configured': len(configured()), 'total': len(FEEDS),
-            'sources': [{'label': label, 'configured': valid_feed(config.get(key).strip())} for label, key in FEEDS]}
+    enabled = config.flag('GOOGLE_ALERTS_ENABLED')
+    feeds = []
+    for label, key in FEEDS:
+        url = config.get(key).strip()
+        valid = valid_feed(url)
+        feeds.append({'label': label, 'setting': key, 'configured': valid, 'invalid': bool(url) and not valid})
+    return {'enabled': enabled, 'configured': sum(feed['configured'] for feed in feeds) if enabled else 0,
+            'total': len(feeds), 'sources': feeds}
 
 
 def _clean(text):
@@ -74,8 +79,9 @@ def parse(data, limit=20):
         raise ValueError('Expected Google Alerts Atom feed')
     out, seen = [], set()
     for entry in root.findall(ATOM + 'entry'):
-        url = next((_link(x.get('href','')) for x in entry.findall(ATOM+'link')
-                    if x.get('rel','alternate') == 'alternate'), '')
+        alternate_links = (_link(link.get('href', '')) for link in entry.findall(ATOM + 'link')
+                           if link.get('rel', 'alternate') == 'alternate')
+        url = next(filter(None, alternate_links), '')
         title = _clean(entry.findtext(ATOM+'title'))[:300]
         summary = _clean(entry.findtext(ATOM+'content') or entry.findtext(ATOM+'summary'))[:3000]
         if not url or url in seen or len(title+' '+summary) < 15:

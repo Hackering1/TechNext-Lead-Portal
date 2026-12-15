@@ -30,7 +30,10 @@ def signal_view(row):
     except ValueError:
         r["breakdown"] = {}
     r["type_label"] = agent.TYPE_LABEL.get(r.get("signal_type"), "Other")
-    r.pop("raw_text", None)
+    notice = r.pop("raw_text", None) or ""
+    r["notice_contact"] = agent.notice_contact(notice)
+    if r.get("source") and r["source"] != "paste" and notice:
+        r["notice_title"] = notice.split("\n", 1)[0].strip()[:300]
     return r
 
 
@@ -85,6 +88,39 @@ def _log(msg):
     scan_state["log"] = scan_state["log"][-40:]
 
 
+def domain_lookup_budget():
+    if not config.flag("DOMAIN_AUTO_DISCOVERY", True) or not config.get("BRAVE_API_KEY"):
+        return 0
+    return min(10, max(0, config.num("DOMAIN_LOOKUPS_PER_SCAN", 5)))
+
+
+def _match_open_lead_websites(budget):
+    if not budget:
+        return
+    after_id = int(store.kv_get("discovery_domain_cursor", "0"))
+    candidates = store.rows("""
+        SELECT id FROM signals AS s WHERE status='new'
+          AND TRIM(COALESCE(company, '')) <> ''
+          AND TRIM(COALESCE(domain, '')) = ''
+          AND TRIM(COALESCE(contact_email, '')) = ''
+          AND TRIM(COALESCE(contact_name, '')) = ''
+          AND TRIM(COALESCE(contact_title, '')) = ''
+          AND NOT EXISTS (SELECT 1 FROM drafts WHERE signal_id=s.id)
+        ORDER BY CASE WHEN id > ? THEN 0 ELSE 1 END, id LIMIT ?
+    """, (after_id, budget))
+    for row in candidates:
+        sid = row["id"]
+        scan_state["domain_lookups"] += 1
+        try:
+            result = discover_domain(sid, "discovery")
+            if result["status"] == "saved":
+                scan_state["domains_saved"] += 1
+        except (ValueError, LookupError):
+            scan_state["errors"] += 1
+            _log(f"Website lookup unavailable for lead #{sid}.")
+        store.kv_set("discovery_domain_cursor", str(sid))
+
+
 def discover_domain(signal_id, actor="operator"):
     """Save a unique high match only for an unchanged, open lead without contacts/drafts."""
     row = store.one("SELECT * FROM signals WHERE id=?", (signal_id,))
@@ -119,17 +155,17 @@ def discover_domain(signal_id, actor="operator"):
 
 def scan(max_new=60, _reserved=False):
     """Hybrid scan with bounded new items and optional website discovery."""
-    if not _reserved and not _scan_lock.acquire(blocking=False):
-        return
-    scan_state.update(running=True, log=[], new=0, relevant=0, domains_saved=0,
-                      domain_lookups=0, errors=0, started=store.now(), finished="")
+    if not _reserved:
+        if not _scan_lock.acquire(blocking=False):
+            return
+        _begin_scan()
+    successful_sources = 0
+    outcome = "failed"
     try:
         done = 0
         max_new = max(1, min(60, max_new))
-        domain_budget = min(10,max(0,config.num("DOMAIN_LOOKUPS_PER_SCAN",5))) if config.flag("DOMAIN_AUTO_DISCOVERY",True) and config.get("BRAVE_API_KEY") else 0
-
         def collect(results, label, ceiling, fetch_pages=False):
-            nonlocal done, domain_budget
+            nonlocal done, successful_sources
             fresh = 0
             for res in results:
                 if done >= ceiling:
@@ -153,16 +189,8 @@ def scan(max_new=60, _reserved=False):
                 row = store.one("SELECT * FROM signals WHERE id=?",(sid,))
                 if row["status"] == "new":
                     scan_state["relevant"] += 1
-                    if domain_budget and not row["domain"] and row["company"] and not row["contact_email"]:
-                        domain_budget -= 1
-                        scan_state["domain_lookups"] += 1
-                        try:
-                            result = discover_domain(sid,"discovery")
-                            if result["status"] == "saved":
-                                scan_state["domains_saved"] += 1
-                        except (ValueError,LookupError):
-                            _log("Website lookup unavailable for a new lead; manual review possible.")
             _log(f"{label}: {len(results)} results, {fresh} new")
+            successful_sources += 1
 
         # Reserve part of the global budget for Brave when both sources are enabled.
         rss_limit = max_new//2 if config.get("BRAVE_API_KEY") else max_new
@@ -187,24 +215,35 @@ def scan(max_new=60, _reserved=False):
                     _log(q["label"]+": search failed; check provider quota")
                     continue
                 collect(results,q["label"],max_new,True)
+        _match_open_lead_websites(domain_lookup_budget())
+        if successful_sources:
+            outcome = "partial" if scan_state["errors"] else "completed"
+        elif not scan_state["errors"]:
+            _log("No discovery sources were run. Check the search and feed configuration.")
     except Exception:
         scan_state["errors"] += 1
         _log("Scan interrupted; see configuration and try again.")
     finally:
-        scan_state.update(running=False, finished=store.now())
+        scan_state.update(running=False, finished=store.now(), outcome=outcome)
         _scan_lock.release()
+
+
+def _begin_scan():
+    scan_state.update(running=True, log=[], new=0, relevant=0, domains_saved=0,
+                      domain_lookups=0, errors=0, started=store.now(), finished="", outcome=None)
 
 
 def scan_in_background():
     # Reserve before starting the thread to avoid accepting two rapid clicks.
     if not _scan_lock.acquire(blocking=False):
         return False
-    scan_state.update(running=True, log=[], new=0, relevant=0, domains_saved=0,
-                      domain_lookups=0, errors=0, started=store.now(), finished="")
     try:
+        _begin_scan()
         threading.Thread(target=scan,kwargs={"_reserved":True},daemon=True).start()
     except Exception:
-        scan_state["running"] = False
+        _log("Discovery could not start. Try again.")
+        scan_state.update(running=False, finished=store.now(), outcome="failed")
+        scan_state["errors"] += 1
         _scan_lock.release()
         raise
     return True
