@@ -3,6 +3,7 @@ Never deletes or changes the SQLite source. The session secret is not copied.
 """
 import argparse
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import config
@@ -15,7 +16,7 @@ IDENTITIES = ('signals', 'drafts', 'audit')
 def read_source(path):
     path = Path(path).resolve(strict=True)
     data = {}
-    with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as src:
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as src, src:
         src.execute('BEGIN')
         if src.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
             raise RuntimeError('SQLite integrity check failed')

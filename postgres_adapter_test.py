@@ -3,6 +3,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 import store
@@ -29,14 +30,18 @@ class AdapterTests(unittest.TestCase):
     def test_migration_preview_does_not_copy_secret(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d)/'test.db'
-            with sqlite3.connect(path) as c:
+            with closing(sqlite3.connect(path)) as c, c:
                 c.executescript(store.SCHEMA)
                 c.execute("INSERT INTO kv VALUES('secret','fake')")
                 c.execute("INSERT INTO kv VALUES('check:ai','{}')")
             data = read_source(path)
             self.assertEqual(data['kv'][1], [('check:ai','{}')])
-            with sqlite3.connect(path) as c:
+            # Windows refuses rename when a SQLite connection still owns the file.
+            renamed = path.with_name('verified.db')
+            path.rename(renamed)
+            with closing(sqlite3.connect(renamed)) as c, c:
                 self.assertEqual(c.execute('SELECT COUNT(*) FROM kv').fetchone()[0],2)
+            renamed.unlink()
 
     def test_migration_refuses_nonempty_target(self):
         c=Mock()
