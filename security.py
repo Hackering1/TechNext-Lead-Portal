@@ -78,6 +78,11 @@ def live_blocker():
 
 
 def startup_check(host):
+    if config.flag('RENDER'):
+        if not config.flag('PRODUCTION') or config.get('DATABASE_ENGINE', 'sqlite').strip().lower() != 'postgresql' or not config.get('DATABASE_URL').strip():
+            raise RuntimeError('Render requires PRODUCTION=1 and an explicit PostgreSQL DATABASE_URL.')
+        if config.flag('RENDER_STAGING', True) and (not config.flag('DRY_RUN', True) or config.flag('AUTO_SEND') or config.flag('LIVE_SEND_ENABLED') or config.flag('EXTERNAL_OUTREACH_ENABLED') or config.flag('REPLY_SYNC_ENABLED') or config.num('SCAN_EVERY_HOURS', 0) != 0 or config.flag('FETCH_PAGES')):
+            raise RuntimeError('Render staging requires dry run and disabled automation, live outreach and page fetching.')
     if config.flag('PRODUCTION'):
         if not accounts() or len(config.get('SECRET_KEY')) < 32 or not config.flag('HTTPS_ONLY'):
             raise RuntimeError('Production requires named accounts, SECRET_KEY (32+ chars) and HTTPS_ONLY=1.')

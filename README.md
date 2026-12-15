@@ -61,3 +61,7 @@ The original profile.json facts are retained as supplied, not independently veri
 ## Optional Neon PostgreSQL (pre-production)
 
 See INSTALL.txt for backup, migration, and verification instructions. The database adapter requires TLS and does not silently fall back to SQLite. The PostgreSQL path needs real database testing before production. Keep the browser and application configuration in dry-run mode throughout migration. Never commit connection strings, account files, database files, backups, or credentials. The current application expects persistent named accounts in a private file; configure that securely on the host before deployment.
+
+## Render staging
+
+See RENDER_DEPLOYMENT.md and render.yaml for the optional staging configuration. Render startup requires production authentication and PostgreSQL; staging defaults fail closed if live sends or automation are enabled. The public /healthz endpoint reports process liveness only. No hosting is created by these files alone.

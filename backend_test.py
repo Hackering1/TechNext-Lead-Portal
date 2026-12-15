@@ -71,6 +71,28 @@ class Checks(unittest.TestCase):
             for day,hour,minute,expected in ((15,9,29,False),(15,9,30,True),(15,17,59,True),(15,18,0,False),(19,12,0,False)):
                 clock.now.return_value = datetime(2026,12,day,hour,minute,tzinfo=mailer.tz())
                 self.assertEqual(mailer.in_window(),expected)
+    def test_render_rejects_sqlite_and_unsafe_staging(self):
+        safe = {'RENDER':'true','RENDER_STAGING':'1','PRODUCTION':'1','DATABASE_ENGINE':'postgresql','DATABASE_URL':'postgresql://example.invalid/db','DRY_RUN':'1','AUTO_SEND':'0','LIVE_SEND_ENABLED':'0','EXTERNAL_OUTREACH_ENABLED':'0','REPLY_SYNC_ENABLED':'0','SCAN_EVERY_HOURS':'0','FETCH_PAGES':'0','HTTPS_ONLY':'1','SECRET_KEY':'x'*64}
+        with patch('security.accounts', return_value={'tester':{'role':'admin'}}):
+            with patch.dict(os.environ,safe):
+                security.startup_check('0.0.0.0')
+                for key,value in [('DATABASE_ENGINE','sqlite'),('DATABASE_URL',''),('PRODUCTION','0'),('DRY_RUN','0'),('LIVE_SEND_ENABLED','1'),('AUTO_SEND','1'),('EXTERNAL_OUTREACH_ENABLED','1'),('REPLY_SYNC_ENABLED','1'),('SCAN_EVERY_HOURS','1'),('FETCH_PAGES','1'),('HTTPS_ONLY','0'),('SECRET_KEY','')]:
+                    with self.subTest(key=key), patch.dict(os.environ,{key:value}):
+                        with self.assertRaises(RuntimeError): security.startup_check('0.0.0.0')
+    def test_render_requires_named_accounts(self):
+        with patch.dict(os.environ,{'RENDER':'1','RENDER_STAGING':'1','PRODUCTION':'1','DATABASE_ENGINE':'postgresql','DATABASE_URL':'postgresql://example.invalid/db','DRY_RUN':'1','AUTO_SEND':'0','LIVE_SEND_ENABLED':'0','EXTERNAL_OUTREACH_ENABLED':'0','REPLY_SYNC_ENABLED':'0','SCAN_EVERY_HOURS':'0','FETCH_PAGES':'0','HTTPS_ONLY':'1','SECRET_KEY':'x'*64}), patch('security.accounts',return_value={}):
+            with self.assertRaisesRegex(RuntimeError,'named accounts'):
+                security.startup_check('0.0.0.0')
+    def test_health_endpoint_and_env_secret(self):
+        # Backend tests use their isolated SQLite file. No cloud connection.
+        with patch.dict(os.environ,{'RENDER':'0','PRODUCTION':'0','SECRET_KEY':'x'*64}):
+            import app as portal_app
+            self.assertEqual(portal_app.app.secret_key,'x'*64)
+            self.assertIsNone(store.one("SELECT v FROM kv WHERE k='secret'"))
+            with patch('store.conn',side_effect=AssertionError('health must not query database')):
+                response=portal_app.app.test_client().get('/healthz')
+                self.assertEqual(response.status_code,200)
+                self.assertEqual(response.get_json(),{'status':'ok'})
     def test_password_hash(self):
         h=security.hash_password('long secure test pass');self.assertTrue(security.verify('long secure test pass',h));self.assertFalse(security.verify('wrong',h))
     def test_public_page_blocks(self):

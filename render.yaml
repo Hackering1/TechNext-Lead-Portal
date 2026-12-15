@@ -1,0 +1,46 @@
+# Staging only. No live outreach or external automation.
+# Manual web service setup is recommended so the accounts secret file can
+# be supplied before the first successful start. See RENDER_DEPLOYMENT.md.
+services:
+  - type: web
+    name: technext-lead-portal-staging
+    runtime: python
+    plan: free
+    region: singapore
+    autoDeployTrigger: "off"
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: python app.py
+    healthCheckPath: /healthz
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      - key: PRODUCTION
+        value: "1"
+      - key: HTTPS_ONLY
+        value: "1"
+      - key: RENDER_STAGING
+        value: "1"
+      - key: DATABASE_ENGINE
+        value: postgresql
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ACCOUNTS_FILE
+        value: /etc/secrets/accounts.json
+      - key: DRY_RUN
+        value: "1"
+      - key: TEST_OVERRIDE
+        value: "0"
+      - key: AUTO_SEND
+        value: "0"
+      - key: LIVE_SEND_ENABLED
+        value: "0"
+      - key: EXTERNAL_OUTREACH_ENABLED
+        value: "0"
+      - key: REPLY_SYNC_ENABLED
+        value: "0"
+      - key: SCAN_EVERY_HOURS
+        value: "0"
+      - key: FETCH_PAGES
+        value: "0"

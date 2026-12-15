@@ -19,11 +19,23 @@ import security
 import diagnostics
 import replies
 
+# Fail closed before opening or mutating storage in a hosted environment.
+if __name__ == '__main__' or config.flag('PRODUCTION') or config.flag('RENDER'):
+    security.startup_check(config.get('HOST', '127.0.0.1'))
+
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 store.init()
-app.secret_key = config.get("SECRET_KEY") or store.kv_get("secret") or secrets.token_hex(32)
-if not store.kv_get("secret"):
-    store.kv_set("secret", app.secret_key)
+configured_secret = config.get("SECRET_KEY")
+if configured_secret:
+    # Deployment secrets belong in the environment, not in the database.
+    app.secret_key = configured_secret
+else:
+    # Local development compatibility only; production requires SECRET_KEY.
+    with store.transaction() as c:
+        row = c.execute("SELECT v FROM kv WHERE k=?", ("secret",)).fetchone()
+        app.secret_key = row["v"] if row else secrets.token_hex(32)
+        if not row:
+            c.execute("INSERT INTO kv(k,v) VALUES(?,?)", ("secret", app.secret_key))
 
 SIGNAL_EDITABLE = {"company", "domain", "contact_name", "contact_title", "contact_email", "status"}
 DRAFT_EDITABLE = {"to_email", "to_name", "subject", "body"}
@@ -90,6 +102,12 @@ def bad(msg, code=400): return jsonify(error=msg), code
 
 @app.get('/')
 def index(): return send_from_directory('static','index.html')
+
+
+@app.get('/healthz')
+def healthz():
+    """Process liveness only. Never expose configuration, data or provider status."""
+    return jsonify(status='ok')
 
 
 @app.post('/api/login')
@@ -343,7 +361,6 @@ def sup_del(val):
 
 if __name__ == '__main__':
     host=config.get('HOST','127.0.0.1')
-    security.startup_check(host)
     mailer.start_worker(); pipeline.start_scheduler(); replies.start_worker()
     if config.flag('PRODUCTION'):
         from waitress import serve
