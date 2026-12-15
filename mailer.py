@@ -177,18 +177,24 @@ def deliver(d):
     _graph_send(d['to_email'],d['subject'],d['body']); return 'sent'
 
 
-def send_next():
+def send_next(draft_id=None, expected_dry_run=None, actor='worker'):
     m=mode()
+    if expected_dry_run is not None and expected_dry_run != bool(m):
+        return 'Sending mode changed. Review the draft again.'
     with store.transaction() as c:
         ok,why=_can_send(c,m)
         if not ok: return why
-        r=c.execute("SELECT id FROM drafts WHERE status='approved' AND approval_mode=? ORDER BY approved_at,id LIMIT 1",(m,)).fetchone()
+        if draft_id is None:
+            r=c.execute("SELECT id FROM drafts WHERE status='approved' AND approval_mode=? ORDER BY approved_at,id LIMIT 1",(m,)).fetchone()
+        else:
+            r=c.execute("SELECT id FROM drafts WHERE id=? AND status='approved' AND approval_mode=?",(draft_id,m)).fetchone()
+            if not r: return 'This draft is no longer approved for the current mode.'
         if not r: return 'nothing approved for current mode'
         d=joined(c,r[0]); err=_validate(c,d,m)
         if err:
             c.execute("UPDATE drafts SET status='failed',error=? WHERE id=?",(err,d['id'])); store.audit(c,'worker','blocked',d['id'],err); return 'failed'
         c.execute("UPDATE drafts SET status='sending',claimed_at=? WHERE id=?",(store.now(),d['id']))
-        store.audit(c,'worker','claim',d['id'])
+        store.audit(c,actor,'claim',d['id'])
     try:
         # Recheck opt-out as late as possible before the external request.
         if is_suppressed(d['to_email']): raise RuntimeError('Suppressed before transport')
