@@ -1,3 +1,35 @@
 import React from 'react';
-const paths={dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',leads:'M4 6h16 M4 12h16 M4 18h12 M2 6h.01 M2 12h.01 M2 18h.01',add:'M12 5v14 M5 12h14',approval:'M8 12l3 3 6-7 M4 3h16v18H4z',settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2',sun:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2',moon:'M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11z',refresh:'M20 11a8 8 0 1 0-2 7 M20 4v7h-7',shield:'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M9 12l2 2 4-4',alert:'M12 3L2 20h20z M12 9v4 M12 17h.01',chevron:'M9 18l6-6-6-6',logout:'M10 4H4v16h6 M10 12h11 M17 8l4 4-4 4',check:'M5 12l4 4L19 6',close:'M6 6l12 12 M18 6L6 18',clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7v5l3 2',flask:'M9 3h6 M10 3v6L4 19q0 2 2 2h12q2 0 2-2L14 9V3 M7 15h10',wifi:'M3 8a14 14 0 0 1 18 0 M6 12a9 9 0 0 1 12 0 M9 16a4 4 0 0 1 6 0 M12 20h.01',menu:'M4 6h16 M4 12h16 M4 18h16'};
-export function Icon({name,size=20,...props}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}><path d={paths[name]||paths.alert}/></svg>}
+// Local outline SVGs: consistent 24px grid, 1.75 stroke, no remote icon dependency.
+const paths={
+ dashboard:'M3 4a1 1 0 0 1 1-1h6v8H3z M14 3h6a1 1 0 0 1 1 1v3h-7z M3 15h7v6H4a1 1 0 0 1-1-1z M14 11h7v9a1 1 0 0 1-1 1h-6z',
+ leads:'M4 7h16v13H4z M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M4 12h16 M10 12v2h4v-2',
+ add:'M12 5v14 M5 12h14',
+ approval:'M8 4H5a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-3 M9 2h6a1 1 0 0 1 1 1v3H8V3a1 1 0 0 1 1-1z M8 14l3 3 5-6',
+ settings:'M4 7h16 M4 12h16 M4 17h16 M8 5v4 M16 10v4 M10 15v4',
+ sun:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2',
+ moon:'M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11z',
+ refresh:'M20 11a8 8 0 1 0-2 7 M20 4v7h-7',
+ shield:'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M9 12l2 2 4-4',
+ alert:'M12 3L2 20h20z M12 9v4 M12 17h.01',
+ chevron:'M9 18l6-6-6-6',
+ logout:'M10 4H4v16h6 M10 12h11 M17 8l4 4-4 4',
+ check:'M5 12l4 4L19 6',
+ close:'M6 6l12 12 M18 6L6 18',
+ clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7v5l3 2',
+ flask:'M9 3h6 M10 3v6L4 19q0 2 2 2h12q2 0 2-2L14 9V3 M7 15h10',
+ wifi:'M3 8a14 14 0 0 1 18 0 M6 12a9 9 0 0 1 12 0 M9 16a4 4 0 0 1 6 0 M12 20h.01',
+ menu:'M4 6h16 M4 12h16 M4 18h16',
+ target:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10 M12 12h.01',
+ layers:'M12 3l9 5-9 5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',
+ mail:'M3 5h18v14H3z M3 6l9 7 9-7',
+ spark:'M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z',
+ search:'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l5 5',
+ eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+ 'eye-off':'M3 3l18 18 M10 5c.7-.2 1.3-.3 2-.3 6 0 10 7.3 10 7.3a20 20 0 0 1-3 3.7 M6 6.4C3.6 8.2 2 12 2 12s4 7 10 7c1.4 0 2.8-.4 4-1 M10 10a3 3 0 0 0 4 4',
+ arrow:'M5 12h14 M13 6l6 6-6 6',
+ inbox:'M4 4h16l2 10v6H2v-6z M2 14h6l2 3h4l2-3h6',
+ filter:'M3 5h18l-7 8v5l-4 2v-7z',
+ activity:'M3 12h4l3-7 4 14 3-7h4',
+ globe:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M3 12h18 M12 3c4 4 4 14 0 18 M12 3c-4 4-4 14 0 18'
+};
+export function Icon({name,size=20,...props}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" {...props}><path d={paths[name]||paths.alert}/></svg>}
