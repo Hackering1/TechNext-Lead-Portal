@@ -2,7 +2,8 @@
 
 Run discovery from the dashboard or new Lead Discovery page. Google Alerts feeds
 are read only from the configured Google Atom URLs; the scanner never fetches
-their linked pages. Brave can run alongside RSS, or RSS can run without Brave.
+arbitrary linked pages through the legacy fetcher. Brave can run alongside RSS,
+or RSS can run without Brave.
 Configure GOOGLE_ALERTS_ENABLED=1 and the ten RSS_* URLs privately. Feed URLs
 must never be committed. In Google Alerts, choose RSS feed as the delivery
 option, then copy the feed URL to its matching Render environment variable.
@@ -25,6 +26,14 @@ a matching hostname and public search evidence, or an exact organization
 listed in a verified public directory. The scan logs saved, unmatched,
 and ambiguous lookups. See the official directory URLs in
 `domain_discovery.py` for the verified organization records.
+
+Render staging enables the separate public notice reader by default. It reads
+a bounded batch of HTTPS results and revisits draft-free open leads. It
+respects robots rules, connects only to validated public addresses, blocks
+LinkedIn page reads, and processes PDFs as text. It can follow one clearly
+labeled, same-publisher PDF attachment. Unavailable and image-only notices
+use the search excerpt. Discovery requires evidence of a buyer or hiring need
+and filters confirmed supplier service pages out of the open pipeline.
 
 Lead Intelligence shows the original publisher and links to the notice when
 a source URL was saved. The opportunity drawer shows the requirement, roles,

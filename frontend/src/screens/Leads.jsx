@@ -10,6 +10,7 @@ function LeadDetail({lead,portal,onClose,onRefresh}){
   const [form,setForm]=useState(()=>Object.fromEntries(Object.keys(fields).map(k=>[k,lead[k]||''])));
   const [dirty,setDirty]=useState(false), [confirm,setConfirm]=useState(null);
   const a=useAction(portal), reason=blocked(portal,a), source=leadSource(lead);
+  const original=leadSource({url:lead.notice_url||source.url, source:lead.source});
   const contact=lead.notice_contact||{};
   const roles=lead.roles||[], skills=lead.skills||[];
   useEffect(()=>{
@@ -36,7 +37,8 @@ function LeadDetail({lead,portal,onClose,onRefresh}){
       {roles.length>0&&<p><strong>Roles</strong> · {roles.join(', ')}</p>}
       {skills.length>0&&<p><strong>Skills</strong> · {skills.join(', ')}</p>}
       {lead.deadline&&<p><strong>Deadline</strong> · {lead.deadline}</p>}
-      {source.url?<a className="text-link" href={source.url} target="_blank" rel="noopener noreferrer">Open notice on {source.name} ↗</a>:<p className="muted">{source.name}</p>}
+      {original.url?<a className="text-link" href={original.url} target="_blank" rel="noopener noreferrer">Open original {lead.notice_format==='pdf'?'PDF':'notice'} on {original.name} ↗</a>:<p className="muted">{source.name}</p>}
+      {lead.notice_format&&<p className="muted">{({pdf:'Read from the original PDF',html:'Read from the original page',text:'Read from the original notice',excerpt:'Based on the search excerpt',pasted:'Based on the imported text'})[lead.notice_format]}</p>}
     </section>
     <section className="domain-workspace">
       <h3>Contact listed in the notice</h3>
