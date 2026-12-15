@@ -43,7 +43,7 @@ def web_search(query, freshness="pw", count=20):
         raise RuntimeError("BRAVE_API_KEY is not set")
     r = requests.get(
         "https://api.search.brave.com/res/v1/web/search",
-        params={"q": query, "count": count, "freshness": freshness},
+        params={"q": query, "count": count, **({"freshness": freshness} if freshness else {})},
         headers={"X-Subscription-Token": key, "Accept": "application/json"},
         timeout=25,
     )

@@ -116,4 +116,43 @@ class Checks(unittest.TestCase):
     def test_legacy_migration(self):
         a=self.draft();store.run("UPDATE drafts SET status='approved' WHERE id=?",(a,));store.init();self.assertEqual(store.one('SELECT status FROM drafts WHERE id=?',(a,))['status'],'pending')
 
+
+
+
+# Website discovery never contacts Apollo or writes an unverified domain.
+class DomainDiscoveryChecks(unittest.TestCase):
+    def setUp(self):
+        store.init()
+        with store.transaction() as c:
+            for table in ('drafts','signals','suppression','audit','processed_replies','kv'):
+                c.execute('DELETE FROM '+table)
+
+    def test_website_suggestion(self):
+        import domain_discovery
+        results=[{'url':'https://www.ccmb.res.in/','title':'CSIR CCMB','snippet':''},
+                 {'url':'https://linkedin.com/company/ccmb','title':'CSIR CCMB','snippet':''},
+                 {'url':'https://127.0.0.1/','title':'CSIR CCMB','snippet':''}]
+        with patch('sources.web_search',return_value=results) as search:
+            self.assertEqual(domain_discovery.suggest('CSIR CCMB'),['ccmb.res.in'])
+            self.assertIsNone(search.call_args.kwargs['freshness'])
+
+    def test_no_unverified_domain_write(self):
+        sid=store.run("INSERT INTO signals(company,domain,status) VALUES(?,?,'new')",('CSIR CCMB',''))
+        with patch.dict(os.environ,{'BRAVE_API_KEY':'mock'}), patch('domain_discovery.suggest',return_value=['ccmb.res.in']), patch('sources.apollo_find_people') as people:
+            with self.assertRaisesRegex(ValueError,'Possible domains'):
+                pipeline.find_contact(sid)
+            people.assert_not_called()
+        self.assertEqual(store.one('SELECT domain FROM signals WHERE id=?',(sid,))['domain'],'')
+        self.assertEqual(store.rows('SELECT * FROM drafts'),[])
+
+    def test_no_match_or_provider_error(self):
+        sid=store.run("INSERT INTO signals(company,domain,status) VALUES(?,?,'new')",('Unknown company',''))
+        with patch.dict(os.environ,{'BRAVE_API_KEY':'mock'}), patch('sources.web_search') as search:
+            with self.assertRaisesRegex(ValueError,'No reliable website'):
+                pipeline.find_contact(sid)
+            search.assert_not_called()
+        with patch.dict(os.environ,{'BRAVE_API_KEY':'mock'}), patch('domain_discovery.suggest',side_effect=RuntimeError('private detail')):
+            with self.assertRaisesRegex(ValueError,'Company website search failed'):
+                pipeline.find_contact(sid)
+
 if __name__=='__main__': unittest.main(verbosity=2)

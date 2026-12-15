@@ -5,6 +5,7 @@ import time
 
 import agent
 import config
+import domain_discovery
 import sources
 import store
 
@@ -146,11 +147,21 @@ def find_contact(signal_id):
     row = store.one("SELECT * FROM signals WHERE id=?", (signal_id,))
     if not row:
         raise ValueError("Signal not found")
-    if not row["domain"]:
-        raise ValueError("Add the company's website domain first (for example acme.com).")
+    if not (row["domain"] or "").strip():
+        # Search only on demand, before any Apollo lookup. Do not silently assign
+        # an unverified identity or modify a lead that may have existing drafts.
+        if not config.get("BRAVE_API_KEY"):
+            raise ValueError("Configure Brave Search or enter the verified company domain manually.")
+        try:
+            candidates = domain_discovery.suggest(row["company"])
+        except Exception:
+            raise ValueError("Company website search failed. Check Brave Search credentials or quota.") from None
+        if not candidates:
+            raise ValueError("No reliable website suggestion found. Verify the company name and official source, then enter its domain.")
+        raise ValueError("Possible domains (unverified): " + ", ".join(candidates) + ". Verify the official website, enter its domain, save and retry.")
     people = sources.apollo_find_people(row["domain"], config.profile()["target_titles"], 3)
     if not people:
-        raise ValueError("Apollo found nobody at that domain for the target titles.")
+        raise ValueError("Apollo found no contacts for the configured titles at this domain. Check the official notice for its designated business contact.")
     p = people[0]
     got = sources.apollo_enrich(person_id=p["id"], first_name=p["first_name"], domain=row["domain"])
     if not got.get("email"):
