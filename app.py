@@ -8,6 +8,7 @@ from datetime import timedelta, datetime
 from collections import defaultdict
 from threading import Lock
 from functools import wraps
+from urllib.parse import urlsplit
 
 from flask import Flask, jsonify, request, send_from_directory, session, Response
 
@@ -186,8 +187,20 @@ def list_signals():
 @app.post("/api/signals/paste")
 @auth
 def paste():
-    body = request.get_json(silent=True) or {}
-    ids = pipeline.ingest_paste(body.get("text", ""), body.get("url", "").strip())
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get("text"), str) or not isinstance(body.get("url", ""), str):
+        return bad("Provide the post text and an optional source URL.")
+    url = body.get("url", "").strip()
+    if url:
+        try:
+            parsed = urlsplit(url)
+            if (len(url) > 2048 or any(ch.isspace() for ch in url) or parsed.scheme not in ("http", "https")
+                    or not parsed.hostname or parsed.username is not None or parsed.password is not None
+                    or parsed.port == 0):
+                raise ValueError
+        except ValueError:
+            return bad("Enter a valid HTTP or HTTPS source URL.")
+    ids = pipeline.ingest_paste(body["text"], url)
     if not ids:
         return bad("Nothing new to add. The text was empty, too short, or already in the portal.")
     return jsonify(ids=ids)
@@ -204,11 +217,17 @@ def start_scan():
 @app.patch("/api/signals/<int:sid>")
 @auth
 def patch_signal(sid):
-    data = {k: v for k, v in (request.get_json(silent=True) or {}).items() if k in SIGNAL_EDITABLE}
-    if not data:
-        return bad("Nothing to change")
+    body = request.get_json(silent=True)
+    data = {k: v for k, v in body.items() if k in SIGNAL_EDITABLE} if isinstance(body, dict) else {}
+    if not data or any(not isinstance(value, str) for value in data.values()):
+        return bad("Provide valid lead fields to update.")
+    data = {key: value.strip() for key, value in data.items()}
+    if "status" in data and data["status"] not in ("new", "drafted", "ignored"):
+        return bad("Choose a valid lead status.")
     if "contact_email" in data:
-        data["contact_email"] = data["contact_email"].strip().lower()
+        data["contact_email"] = data["contact_email"].lower()
+        if data["contact_email"] and not mailer.EMAIL_OK.fullmatch(data["contact_email"]):
+            return bad("Enter a valid contact email or leave it blank.")
     with store.transaction() as c:
         if not c.execute('SELECT 1 FROM signals WHERE id=?',(sid,)).fetchone(): return bad('Signal not found',404)
         if {'company','domain'} & data.keys() and c.execute("SELECT 1 FROM drafts WHERE signal_id=? AND status IN ('approved','sending','uncertain')",(sid,)).fetchone():
@@ -247,6 +266,8 @@ def find_contact(sid):
 def draft_signal(sid):
     try:
         did = pipeline.make_draft(sid)
+    except pipeline.DraftConflict as e:
+        return bad(str(e), 409)
     except ValueError as e:
         return bad(str(e), 404)
     store.run("UPDATE signals SET status='drafted' WHERE id=? AND status='new'", (sid,))

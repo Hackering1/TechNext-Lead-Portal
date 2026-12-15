@@ -111,6 +111,88 @@ class Checks(unittest.TestCase):
         with patch('sources.web_search',return_value=[]),patch('sources.apollo_find_people',return_value=[]),patch('agent.llm_json',return_value={'ok':True}),patch('mailer.graph_token',return_value='test'):
             for name in diagnostics.NAMES: self.assertTrue(diagnostics.check(name)['ok'])
         self.assertIn('NOT verified',diagnostics.status()['graph']['detail'])
+
+    def test_import_distinguishes_tender_ids_and_preserves_legacy_deduplication(self):
+        from app import app as flask_app
+        client = flask_app.test_client()
+        base = "https://tenders.example.test/view"
+        old_url = base + "?notice=100&utm_source=search"
+        store.run("INSERT INTO signals(key,url) VALUES(?,?)", (store._legacy_signal_key(old_url, ""), old_url))
+        def submit(url):
+            return client.post("/api/signals/paste", json={"text": "Open tender for data engineering support.", "url": url})
+        self.assertEqual(submit(base + "?notice=100&gclid=test").status_code, 400)
+        self.assertEqual(submit(base + "?notice=200").status_code, 200)
+        self.assertEqual(submit(base + "?utm_campaign=alerts&notice=200").status_code, 400)
+        self.assertEqual(len(store.rows("SELECT id FROM signals")), 2)
+
+    def test_import_validation_and_windows_line_endings(self):
+        from app import app as flask_app
+        client = flask_app.test_client()
+        self.assertEqual(client.post("/api/signals/paste", json={"text": 123}).status_code, 400)
+        self.assertEqual(client.post("/api/signals/paste", json={
+            "text": "A data engineering opportunity", "url": "missing-a-protocol"
+        }).status_code, 400)
+        response = client.post("/api/signals/paste", json={
+            "text": "A data engineering opportunity in Bengaluru\r\n---\r\nA data analytics opportunity in Delhi"
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.get_json()["ids"]), 2)
+        signal_id = response.get_json()["ids"][0]
+        for fields in ({"contact_email": None}, {"contact_email": "invalid"}, {"status": "vanished"}):
+            self.assertEqual(client.patch(f"/api/signals/{signal_id}", json=fields).status_code, 400)
+        self.assertEqual(client.get("/api/signals").status_code, 200)
+
+    def test_queue_prevents_regenerating_an_approved_draft(self):
+        from app import app as flask_app
+        draft_id = self.draft()
+        signal_id = store.one("SELECT signal_id FROM drafts WHERE id=?", (draft_id,))["signal_id"]
+        self.assertEqual(mailer.approve(draft_id, "tester")[1], 200)
+        client = flask_app.test_client()
+        with patch("agent.draft") as generate:
+            response = client.post(f"/api/signals/{signal_id}/draft")
+            self.assertEqual(response.status_code, 409)
+            generate.assert_not_called()
+        self.assertEqual(len(store.rows("SELECT id FROM drafts")), 1)
+        self.assertEqual(client.post(f"/api/drafts/{draft_id}/reject").status_code, 200)
+        self.assertEqual(client.post(f"/api/signals/{signal_id}/draft").status_code, 200)
+
+    def test_named_sign_in_operator_permissions_and_sign_out(self):
+        from app import app as flask_app
+        client = flask_app.test_client()
+        password = "fictional QA password for the temporary test"
+        accounts = {"qa": {"role": "operator", "password_hash": security.hash_password(password)}}
+        headers = {"X-Portal-Request": "1"}
+        with patch("security.accounts", return_value=accounts):
+            self.assertFalse(client.get("/api/me").get_json()["logged_in"])
+            self.assertEqual(client.get("/api/signals").status_code, 401)
+            self.assertEqual(client.post("/api/login", headers=headers, json={
+                "username": "qa", "password": "incorrect"
+            }).status_code, 401)
+            self.assertEqual(client.post("/api/login", headers=headers, json={
+                "username": "qa", "password": password
+            }).status_code, 200)
+            self.assertEqual(client.get("/api/me").get_json()["role"], "operator")
+            self.assertEqual(client.get("/api/signals").status_code, 200)
+            self.assertEqual(client.get("/api/audit").status_code, 403)
+            self.assertEqual(client.post("/api/send_now", headers=headers).status_code, 403)
+            self.assertEqual(client.post("/api/logout", headers=headers).status_code, 200)
+            self.assertFalse(client.get("/api/me").get_json()["logged_in"])
+
+    def test_leads_export_includes_the_saved_source_and_preserves_plain_text(self):
+        import csv
+        import io
+        from app import app as flask_app
+        store.run("INSERT INTO signals(company,requirement,url) VALUES(?,?,?)", (
+            "QA Company, Ltd", "Two roles\nData Engineering and Power BI", "https://example.test/notice?id=2"
+        ))
+        response = flask_app.test_client().get("/api/export/leads.csv")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "text/csv")
+        records = list(csv.DictReader(io.StringIO(response.get_data(as_text=True))))
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["company"], "QA Company, Ltd")
+        self.assertEqual(records[0]["requirement"], "Two roles\nData Engineering and Power BI")
+        self.assertEqual(records[0]["url"], "https://example.test/notice?id=2")
     def test_reply_sync_off_and_match(self):
         with patch('replies.requests.get') as get: self.assertEqual(replies.poll()['checked'],0);get.assert_not_called()
         self.assertTrue(replies.STOP.fullmatch('Please unsubscribe me.'));self.assertFalse(replies.STOP.fullmatch('How can I unsubscribe?'))
