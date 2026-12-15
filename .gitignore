@@ -1,0 +1,39 @@
+# Environment and credentials
+.env
+.env.*
+!.env.example
+accounts.json
+accounts.tmp
+*.pem
+*.key
+
+# Database files
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Node.js
+node_modules/
+npm-debug.log*
+
+# IDE
+.vscode/
+.idea/
+
+# Logs and backups
+*.log
+*.bak
+backups/
+
+# Operating system
+.DS_Store
+Thumbs.db

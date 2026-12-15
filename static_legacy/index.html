@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TechNext Lead Portal</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root{--bg:#F3F5F7;--surface:#fff;--ink:#15212B;--muted:#5A6978;--line:#DCE2E8;--accent:#0B7C86;--on-accent:#fff;--accent-soft:#E2F2F3;--warn:#9A5B00;--warn-soft:#FBF0DC;--bad:#B3261E;--ok:#1B7F45;
+  --font-body:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--font-data:"JetBrains Mono",ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0E151B;--surface:#16212A;--ink:#E5ECF1;--muted:#93A3B2;--line:#26343F;--accent:#44B9C4;--on-accent:#06242A;--accent-soft:#12333A;--warn:#E8B260;--warn-soft:#33270F;--bad:#F2877F;--ok:#6FD39A;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 var(--font-body);padding:0 max(16px,env(safe-area-inset-left,0px)) 80px max(16px,env(safe-area-inset-left,0px))}
+.wrap{max-width:900px;margin:0 auto;display:flex;flex-direction:column;gap:14px;padding-top:16px}
+h1{font-size:1.35rem;margin:0}h2{font-size:.72rem;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);margin:0 0 8px;font-weight:600}
+p{margin:0}.note{font-size:.82rem;color:var(--muted)}
+button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.banner{background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;font-size:.85rem}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
+nav button{flex:1;background:none;border:1px solid var(--line);border-radius:8px;padding:9px 4px;font-weight:600;min-height:40px}
+nav button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.badge{background:var(--accent);color:var(--on-accent);border-radius:999px;font-size:.7rem;padding:1px 7px;margin-left:4px;font-family:var(--font-data)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-weight:500;min-height:38px}
+.btn:hover{border-color:var(--accent)}.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn.danger{color:var(--bad)}.btn:disabled{opacity:.5;cursor:default}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.fchip{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:.85rem}
+.fchip[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+input[type=text],input[type=search],input[type=password],textarea{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
+textarea{min-height:90px;resize:vertical}
+.list{display:grid;grid-template-columns:1fr;gap:10px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;min-width:0}
+.card.open{border-color:var(--accent)}
+.head{all:unset;box-sizing:border-box;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px;width:100%;cursor:pointer}
+.head:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:10px}
+.tier{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font-family:var(--font-data);font-weight:600}
+.t-A{background:var(--accent);color:var(--on-accent)}.t-B{border:1.5px solid var(--accent);color:var(--accent)}
+.t-C{background:var(--line)}.t-D{border:1.5px dashed var(--line);color:var(--muted)}
+.who{min-width:0;display:flex;flex-direction:column}.who b{overflow-wrap:anywhere}.who small{color:var(--muted);overflow-wrap:anywhere}
+.score{font-family:var(--font-data);font-weight:600;font-size:1.15rem}
+.meta{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 12px}
+.chip{font-size:.74rem;border:1px solid var(--line);border-radius:999px;padding:2px 9px;color:var(--muted)}
+.chip.hot{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+.chip.warn{background:var(--warn-soft);color:var(--warn);border-color:transparent}
+.chip.bad{color:var(--bad)}
+.detail{border-top:1px solid var(--line);padding:14px;display:grid;gap:14px}
+.brow{display:grid;grid-template-columns:5.5em minmax(0,1fr) 2.4em;gap:8px;align-items:center;font-size:.84rem}
+.brow i{display:block;height:8px;background:var(--line);border-radius:4px;overflow:hidden}.brow i span{display:block;height:100%;background:var(--accent)}
+.brow em{font-style:normal;font-family:var(--font-data);text-align:right}
+.grid{display:grid;grid-template-columns:1fr;gap:8px}
+.field{display:flex;flex-direction:column;gap:3px;font-size:.82rem;color:var(--muted)}
+.src{font-size:.85rem;overflow-wrap:anywhere}.src a{color:var(--accent)}
+.draft textarea{min-height:200px;font-size:.88rem}
+.err{color:var(--bad);font-size:.85rem}.ok{color:var(--ok);font-size:.85rem}
+.empty{padding:26px;text-align:center;color:var(--muted)}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0;font-size:.9rem;flex-wrap:wrap}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;background:var(--line)}.dot.on{background:var(--ok)}.dot.off{background:var(--warn)}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:.88rem;z-index:20;max-width:90vw}
+@media(min-width:760px){.list{grid-template-columns:1fr 1fr}.card.open{grid-column:1/-1}.grid{grid-template-columns:1fr 1fr 1fr}.detail{grid-template-columns:1fr 1.4fr}}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const S={tab:"inbox",tier:"",q:"",open:null,signals:[],drafts:[],history:[],status:null,qview:"pending",sup:[],busy:false};
+const LABEL={vendor_empanelment:"Empanelment",staffing_requirement:"Staffing need",staffing_partnership:"Partnership",project_work:"Project / tender",other:"Other"};
+
+async function api(path,opt){
+  const r=await fetch("/api"+path,Object.assign({headers:{"Content-Type":"application/json","X-Portal-Request":"1"},credentials:"same-origin"},opt&&opt.body?Object.assign({},opt,{body:JSON.stringify(opt.body)}):opt));
+  let d={};try{d=await r.json();}catch(e){}
+  if(r.status===401&&path!=="/login"){showLogin();throw new Error("login");}
+  if(!r.ok)throw new Error(d.error||"Something went wrong");
+  return d;
+}
+function toast(m){const t=document.createElement("div");t.className="toast";t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),3200);}
+async function act(fn,okMsg){try{const r=await fn();if(okMsg)toast(typeof okMsg==="function"?okMsg(r):okMsg);}catch(e){if(e.message!=="login")toast(e.message);}await refresh();}
+
+function showLogin(){
+  $("#app").innerHTML=`<h1>TechNext Lead Portal</h1><div class="panel"><h2>Sign in</h2><div class="grid" style="grid-template-columns:1fr"><input id="username" placeholder="Username (named account)" autocomplete="username"><input id="pw" type="password" placeholder="Portal password" autocomplete="current-password"><button class="btn primary" id="go">Sign in</button><p class="err" id="lerr"></p></div></div>`;
+  const go=async()=>{try{await api("/login",{method:"POST",body:{username:$("#username").value,password:$("#pw").value}});start();}catch(e){$("#lerr").textContent=e.message;}};
+  $("#go").onclick=go;$("#pw").onkeydown=e=>{if(e.key==="Enter")go();};
+}
+
+async function refresh(){
+  try{
+    S.status=await api("/status");
+    const qs=new URLSearchParams({tier:S.tier,q:S.q,status:"open"});
+    S.signals=await api("/signals?"+qs);
+    S.drafts=await api("/drafts?status=pending");
+    if(S.tab==="queue"&&S.qview==="history")S.history=await api("/drafts?status=history");
+    if(S.tab==="settings")S.sup=await api("/suppression");
+  }catch(e){if(e.message==="login")return;}
+  render();
+}
+
+function shell(inner){
+  const st=S.status||{};
+  const pending=S.drafts.filter(d=>d.status==="pending").length;
+  return `<div class="top"><h1>TechNext Lead Portal</h1><span class="note">${esc(st.user||"")} · ${st.sent_today||0}/${st.daily_cap||0} ${st.dry_run?"simulated":"accepted"} today <button class="btn" id="logout">Sign out</button></span></div>
+  ${st.dry_run?`<div class="banner">Test mode: approved emails are marked sent but nothing is actually emailed. Test approvals cannot send real email. Live mode requires explicit configuration.</div>`:""}
+  <nav role="tablist">${[["inbox","Leads"],["queue","Queue"+(pending?`<span class="badge">${pending}</span>`:"")],["add","Add"],["settings","Setup"]].map(([k,l])=>`<button role="tab" data-tab="${k}" aria-selected="${S.tab===k}">${l}</button>`).join("")}</nav>${inner}`;
+}
+
+function inbox(){
+  const st=S.status,sc=st.scan||{};
+  const filters=[["","All"],["A","A"],["B","B"],["C","C"],["D","D"]];
+  let h=`<div class="panel"><div class="bar"><button class="btn primary" id="scan" ${sc.running?"disabled":""}>${sc.running?"Scanning...":"Scan the web now"}</button>
+    <span class="note">${st.search?"Searches Google-style results for staffing needs, empanelments and tenders.":"Add BRAVE_API_KEY in .env to enable web scans. You can still paste posts under Add."}</span></div>
+    ${(sc.log&&sc.log.length)?`<p class="note" style="margin-top:8px">${esc(sc.log.slice(-4).join(" · "))}${sc.finished?` · found ${sc.new} new, ${sc.relevant} relevant`:""}</p>`:""}</div>
+    <div class="chips">${filters.map(([k,l])=>`<button class="fchip" data-tier="${k}" aria-pressed="${S.tier===k}">${l==="All"?"All tiers":"Tier "+l}</button>`).join("")}</div>
+    <input type="search" id="q" placeholder="Search company, need, location" value="${esc(S.q)}">`;
+  if(!S.signals.length)return h+`<div class="panel empty">No leads yet. Scan the web, or paste a LinkedIn post under Add.</div>`;
+  return h+`<div class="list">${S.signals.map(card).join("")}</div>`;
+}
+function card(s){
+  const open=S.open===s.id;
+  const chips=[`<span class="chip hot">${esc(LABEL[s.signal_type]||"Other")}</span>`];
+  if(s.location)chips.push(`<span class="chip">${esc(s.location)}</span>`);
+  if(s.deadline)chips.push(`<span class="chip ${s.breakdown&&s.breakdown._note==="deadline passed"?"bad":"warn"}">Closes ${esc(s.deadline)}</span>`);
+  chips.push(s.contact_email?`<span class="chip hot">Contact found</span>`:`<span class="chip">No email yet</span>`);
+  if(s.draft_id)chips.push(`<span class="chip warn">In queue</span>`);
+  return `<article class="card${open?" open":""}"><button class="head" data-open="${s.id}" aria-expanded="${open}">
+    <span class="tier t-${s.tier}">${s.tier}</span>
+    <span class="who"><b>${esc(s.company||"Unknown company")}</b><small>${esc(s.requirement||"")}</small></span>
+    <span class="score">${s.score}</span></button>
+    <div class="meta">${chips.join("")}</div>${open?detail(s):""}</article>`;
+}
+function detail(s){
+  const bd=s.breakdown||{};const max={type:30,skills:25,contact:15,timing:10,region:10,confidence:10};
+  const names={type:"Signal type",skills:"Skill match",contact:"Contact",timing:"Timing",region:"Region",confidence:"Confidence"};
+  const bars=Object.keys(names).map(k=>`<div class="brow"><span>${names[k]}</span><i><span style="width:${Math.max(0,Math.min(100,(bd[k]||0)/max[k]*100))}%"></span></i><em>${bd[k]||0}</em></div>`).join("");
+  return `<div class="detail"><div><h2>Why ${s.score}</h2>${bars}
+    ${bd._note?`<p class="note" style="margin-top:6px">${esc(bd._note)}</p>`:""}
+    <p class="src" style="margin-top:10px">${s.url?`<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open source</a> · `:""}${esc(s.source||"")} · read by ${s.analysis_mode==="ai"?"AI":"rules"}</p></div>
+    <div><h2>Contact and actions</h2>
+      <div class="grid"><label class="field">Company<input type="text" data-f="company" value="${esc(s.company)}"></label>
+      <label class="field">Website domain<input type="text" data-f="domain" placeholder="acme.com" value="${esc(s.domain)}"></label>
+      <label class="field">Contact name<input type="text" data-f="contact_name" value="${esc(s.contact_name)}"></label>
+      <label class="field">Contact email<input type="text" data-f="contact_email" value="${esc(s.contact_email)}"></label>
+      <label class="field">Contact title<input type="text" data-f="contact_title" value="${esc(s.contact_title)}"></label></div>
+      <div class="bar" style="margin-top:10px"><button class="btn" data-save="${s.id}">Save details</button>
+      <button class="btn" data-find="${s.id}" ${S.status.apollo?"":"disabled title=\"Add APOLLO_API_KEY\""}>Find contact (Apollo)</button>
+      <button class="btn primary" data-draft="${s.id}">${s.draft_id?"Rewrite pitch":"Write pitch"}</button>
+      <button class="btn danger" data-ignore="${s.id}">Ignore</button></div></div></div>`;
+}
+
+function queue(){
+  const views=[["pending","To approve"],["history","Sent and failed"]];
+  let h=`<div class="chips">${views.map(([k,l])=>`<button class="fchip" data-qv="${k}" aria-pressed="${S.qview===k}">${l}</button>`).join("")}</div>`;
+  if(S.qview==="history"){
+    return h+(S.history.length?`<div class="panel">${S.history.map(d=>`<div class="row"><span><b>${esc(d.company||d.to_email)}</b><br><span class="note">${esc(d.to_email)} · ${esc(d.subject)}</span></span><span class="${d.status==="sent"?"ok":"err"}">${d.status==="sent"?(d.dry_run?"Test sent":"Graph accepted"):d.status}${d.error?`<br><span class="note">${esc(d.error)}</span>`:""}${["sending","uncertain"].includes(d.status)&&S.status.role==="admin"?`<br><button class="btn" data-resolve="${d.id}">Reconcile</button>`:""}</span></div>`).join("")}</div>`:`<div class="panel empty">Nothing sent yet.</div>`);
+  }
+  const items=S.drafts;
+  if(!items.length)return h+`<div class="panel empty">No drafts waiting. Open a lead and tap Write pitch.</div>`;
+  return h+`<div class="bar"><button class="btn" id="sendnow">Send next approved now</button><span class="note">${S.status.can_send_now?"Ready to send.":"Waiting: "+esc(S.status.why_not||"")}</span></div>`+
+    items.map(d=>`<div class="panel draft" data-did="${d.id}">
+      <p><b>${esc(d.company||"")}</b> <span class="chip hot">${esc(LABEL[d.signal_type]||"")}</span> <span class="chip">Tier ${esc(d.tier||"")}</span> ${d.status==="approved"?`<span class="chip warn">Approved, waiting to send</span>`:""}</p>
+      ${d.notes?`<p class="note" style="margin:8px 0;color:var(--warn)">${esc(d.notes)}</p>`:""}
+      <div class="grid" style="grid-template-columns:1fr;margin-top:8px">
+      <label class="field">To<input type="text" data-df="to_email" value="${esc(d.to_email)}" placeholder="recipient@company.com" ${d.status!=="pending"?"disabled":""}></label>
+      <label class="field">Subject<input type="text" data-df="subject" value="${esc(d.subject)}" ${d.status!=="pending"?"disabled":""}></label>
+      <label class="field">Message<textarea data-df="body" ${d.status!=="pending"?"disabled":""}>${esc(d.body)}</textarea></label></div>
+      <div class="bar" style="margin-top:10px">${d.status==="pending"&&S.status.role!=="operator"?`<button class="btn primary" data-approve="${d.id}">Approve</button>`:""}<button class="btn danger" data-reject="${d.id}">${d.status==="pending"?"Reject":"Cancel"}</button></div></div>`).join("");
+}
+
+function add(){
+  return `<div class="panel"><h2>Paste LinkedIn posts or notices</h2>
+    <p class="note" style="margin-bottom:8px">Copy the post text from LinkedIn, email alerts or a tender page. Paste several at once, separated by a line containing only three dashes (---). The agent reads each one, ranks it and finds the contact details in the text.</p>
+    <textarea id="paste" style="min-height:180px" placeholder="Urgent requirement: Senior Data Engineer (Azure, Databricks) for our Dubai client... share profiles at hr@example.com"></textarea>
+    <input type="text" id="purl" placeholder="Post link (optional, for your reference)" style="margin-top:8px">
+    <div class="bar" style="margin-top:10px"><button class="btn primary" id="addgo">Read and rank</button></div></div>`;
+}
+
+function dot(on,l,hint){return `<div class="row"><span><span class="dot ${on?"on":"off"}"></span>${l}</span><span class="note">${on?"Configured (not necessarily verified)":hint}</span></div>`;}
+function settings(){
+  const st=S.status;
+  return `<div class="panel"><h2>Setup checklist</h2>
+    ${dot(st.ai,"AI reading and writing (OpenAI)","Add OPENAI_API_KEY; rules and templates are used meanwhile")}
+    ${dot(st.search,"Web search scan","Add BRAVE_API_KEY")}
+    ${dot(st.apollo,"Apollo contact lookup","Add APOLLO_API_KEY")}
+    ${dot(st.graph,"Microsoft 365 sending","Add the four MS_ settings")}
+    ${dot(st.sender_set,"Sender name","Set SENDER_NAME")}
+    ${dot(!st.staffing_placeholder,"Staffing offer text","Edit profile.json so pitches can describe it")}
+    ${st.live_blocker?`<p class="err">${esc(st.live_blocker)}</p>`:""}
+    <p class="note" style="margin-top:8px">Sending window ${esc(st.window)} on weekdays, max ${st.daily_cap} a day, one company per ${st.cooldown_days} days.</p></div>
+    <div class="panel"><h2>Integration diagnostics</h2>
+    ${["search","apollo","ai","graph"].map(n=>{const v=(st.integration_checks||{})[n];return `<div class="row"><span>${esc(n)}: ${v?esc(v.detail)+" · "+esc(v.checked_at):"Not checked"}</span>${st.role==="admin"?`<button class="btn" data-check="${n}">Test connection</button>`:""}</div>`}).join("")}
+    <p class="note">Checks may use API quota. Graph token check does not send email or prove delivery.</p>
+    ${st.role==="admin"?`<button class="btn" id="replycheck">Check inbox opt-outs</button> <a class="btn" href="/api/audit" target="_blank" rel="noopener">Audit log (JSON)</a>`:""}
+    <a class="btn" href="/api/export/leads.csv">Export leads CSV</a></div>
+    <div class="panel"><h2>Do not contact</h2>
+    <div class="bar"><input type="text" id="supv" placeholder="email or domain" style="flex:1;min-width:160px"><button class="btn" id="supadd">Add</button></div>
+    <div style="margin-top:8px">${S.sup.length?S.sup.map(x=>`<div class="row"><span>${esc(x.value)} <span class="note">${esc(x.reason||"")}</span></span><button class="btn" data-supdel="${esc(x.value)}">Remove</button></div>`).join(""):`<p class="note">Nobody on the list. Add existing customers and anyone who asks to stop.</p>`}</div></div>`;
+}
+
+function render(){
+  const a=document.activeElement;const keep=a&&a.id==="q"?a.selectionStart:null;
+  const body=S.tab==="inbox"?inbox():S.tab==="queue"?queue():S.tab==="add"?add():settings();
+  const y=scrollY;
+  $("#app").innerHTML=shell(body);scrollTo(0,y);
+  if(keep!==null){const q=$("#q");if(q){q.focus();q.setSelectionRange(keep,keep);}}
+}
+
+document.addEventListener("click",e=>{
+  const t=e.target,c=s=>t.closest(s);let m;
+  if(c("#logout")){api("/logout",{method:"POST"}).then(()=>location.reload());return;}
+  if(m=c("[data-check]")){if(confirm("Run a live connectivity check? It may use API quota."))act(()=>api("/integrations/"+m.dataset.check+"/check",{method:"POST"}),r=>r.detail);return;}
+  if(c("#replycheck")){act(()=>api("/replies/check",{method:"POST"}),r=>r.suppressed+" opt-outs added. "+r.note);return;}
+  if(m=c("[data-resolve]")){const outcome=prompt("After checking Microsoft Sent Items/message trace, enter sent or failed:");if(!outcome)return;const note=prompt("Enter reconciliation evidence (at least 10 characters):");if(note)act(()=>api("/drafts/"+m.dataset.resolve+"/resolve",{method:"POST",body:{outcome,note}}),"Reconciled");return;}
+  if(m=c("[data-tab]")){S.tab=m.dataset.tab;refresh();return;}
+  if(m=c("[data-tier]")){S.tier=m.dataset.tier;refresh();return;}
+  if(m=c("[data-qv]")){S.qview=m.dataset.qv;refresh();return;}
+  if(m=c("[data-open]")){const id=+m.dataset.open;S.open=S.open===id?null:id;render();return;}
+  if(c("#scan")){act(()=>api("/scan",{method:"POST"}),"Scan started. Results appear as they are read.");const poll=setInterval(async()=>{await refresh();if(!S.status.scan.running)clearInterval(poll);},4000);return;}
+  if(m=c("[data-save]")){const card=c(".card");const body={};card.querySelectorAll("[data-f]").forEach(i=>body[i.dataset.f]=i.value);act(()=>api("/signals/"+m.dataset.save,{method:"PATCH",body}),"Saved");return;}
+  if(m=c("[data-find]")){act(()=>api("/signals/"+m.dataset.find+"/find_contact",{method:"POST"}),r=>"Found "+r.name);return;}
+  if(m=c("[data-draft]")){act(async()=>{await api("/signals/"+m.dataset.draft+"/draft",{method:"POST"});S.tab="queue";S.qview="pending";},"Pitch written. Review it in the Queue.");return;}
+  if(m=c("[data-ignore]")){act(()=>api("/signals/"+m.dataset.ignore,{method:"PATCH",body:{status:"ignored"}}),"Ignored");return;}
+  if(m=c("[data-approve]")){const p=c("[data-did]");const body={};p.querySelectorAll("[data-df]").forEach(i=>body[i.dataset.df]=i.value);
+    act(async()=>{await api("/drafts/"+m.dataset.approve,{method:"PATCH",body});return api("/drafts/"+m.dataset.approve+"/approve",{method:"POST"});},r=>r.note);return;}
+  if(m=c("[data-reject]")){act(()=>api("/drafts/"+m.dataset.reject+"/reject",{method:"POST"}),"Removed");return;}
+  if(c("#sendnow")){act(()=>api("/send_now",{method:"POST"}),r=>"Result: "+r.result);return;}
+  if(c("#addgo")){const text=$("#paste").value;if(!text.trim()){toast("Paste some text first");return;}
+    act(async()=>{const r=await api("/signals/paste",{method:"POST",body:{text,url:$("#purl").value}});S.tab="inbox";return r;},r=>r.ids.length+" lead(s) added and ranked");return;}
+  if(c("#supadd")){const v=$("#supv").value;act(()=>api("/suppression",{method:"POST",body:{value:v}}),"Added");return;}
+  if(m=c("[data-supdel]")){act(()=>api("/suppression/"+encodeURIComponent(m.dataset.supdel),{method:"DELETE"}),"Removed");return;}
+});
+document.addEventListener("input",e=>{if(e.target.id==="q"){S.q=e.target.value;clearTimeout(S.t);S.t=setTimeout(refresh,300);}});
+
+async function start(){
+  try{const me=await api("/me");if(me.auth_required&&!me.logged_in){showLogin();return;}}catch(e){}
+  refresh();
+}
+start();
+})();
+</script>
+</body>
+</html>

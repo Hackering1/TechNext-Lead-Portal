@@ -1,0 +1,72 @@
+"""Offline regression tests. No Flask, external requests, or credentials required."""
+import os, tempfile, unittest, threading
+from unittest.mock import patch, Mock
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from datetime import datetime, timezone
+
+TMP=tempfile.TemporaryDirectory()
+os.environ.update(DB_PATH=str(Path(TMP.name)/'test.db'),DRY_RUN='1',TEST_OVERRIDE='1',SEND_WINDOW='00:00-23:59',SEND_WEEKENDS='1',SEND_GAP_SECONDS='0',SENDER_NAME='Test Sender',ACCOUNTS_FILE=str(Path(TMP.name)/'accounts.json'),PORTAL_PASSWORD='',PRODUCTION='0',AUTO_SEND='0',REPLY_SYNC_ENABLED='0')
+for key in ('BRAVE_API_KEY','APOLLO_API_KEY','OPENAI_API_KEY','MS_CLIENT_SECRET'): os.environ[key]=''
+import store, mailer, security, pipeline, sources, diagnostics, replies
+
+class Checks(unittest.TestCase):
+    def setUp(self):
+        store.init()
+        with store.transaction() as c:
+            for t in ('drafts','signals','suppression','audit','processed_replies','kv'): c.execute('DELETE FROM '+t)
+    def draft(self,company='Acme Ltd',domain='acme.test',email='a@acme.test'):
+        s=store.run("INSERT INTO signals(company,domain,status) VALUES(?,?,'new')",(company,domain))
+        return store.run('INSERT INTO drafts(signal_id,to_email,subject,body,created_at) VALUES(?,?,?,?,?)',(s,email,'Test','A legitimate test message with unsubscribe instructions.',store.now()))
+    def test_concurrent_company_approval(self):
+        a=self.draft(); b=self.draft('ACME Limited','acme-other.test','b@acme-other.test')
+        with ThreadPoolExecutor(2) as pool: results=list(pool.map(lambda d:mailer.approve(d,'tester')[1],[a,b]))
+        self.assertEqual(sorted(results),[200,400]); self.assertEqual(len(store.rows("SELECT * FROM audit WHERE action='approve'")),1)
+    def test_dry_run_never_contacts_graph(self):
+        a=self.draft(); self.assertEqual(mailer.approve(a,'alice')[1],200)
+        with patch('mailer._graph_send') as send: self.assertEqual(mailer.send_next(),'sent'); send.assert_not_called()
+        d=store.one('SELECT * FROM drafts WHERE id=?',(a,)); self.assertEqual((d['status'],d['dry_run'],d['approved_by']),('sent',1,'alice'))
+        self.assertEqual(mailer.approve(self.draft(),'alice')[1],400)
+    def test_mode_separation(self):
+        a=self.draft(); mailer.approve(a,'alice')
+        with patch.dict(os.environ,{'DRY_RUN':'0'}),patch('security.live_blocker',return_value=''),patch('mailer.in_window',return_value=True),patch('mailer._graph_send') as send:
+            self.assertEqual(mailer.send_next(),'nothing approved for current mode');send.assert_not_called()
+    def test_suppression_after_approval(self):
+        a=self.draft(); mailer.approve(a,'alice');store.run('INSERT INTO suppression VALUES(?,?,?)',('acme.test','stop',store.now()))
+        self.assertEqual(mailer.send_next(),'failed')
+    def test_ambiguous_send_no_retry(self):
+        a=self.draft();mailer.approve(a,'alice')
+        with patch('mailer.deliver',side_effect=TimeoutError): self.assertEqual(mailer.send_next(),'uncertain')
+        self.assertEqual(mailer.approve(self.draft(),'alice')[1],400)
+        self.assertEqual(mailer.send_next(),'nothing approved for current mode')
+    def test_two_workers(self):
+        a=self.draft();mailer.approve(a,'alice')
+        with ThreadPoolExecutor(2) as pool: result=list(pool.map(lambda _:mailer.send_next(),range(2)))
+        self.assertEqual(result.count('sent'),1)
+    def test_cap_and_live_gate(self):
+        with patch.dict(os.environ,{'DAILY_CAP':'500','DRY_RUN':'0','LIVE_SEND_ENABLED':'0'}):
+            self.assertEqual(mailer.cap(),30); self.assertTrue(security.live_blocker())
+    def test_password_hash(self):
+        h=security.hash_password('long secure test pass');self.assertTrue(security.verify('long secure test pass',h));self.assertFalse(security.verify('wrong',h))
+    def test_public_page_blocks(self):
+        with patch('sources.requests.get') as get:
+            for u in ('https://linkedin.com:443/foo','https://linkedin.com./foo','https://lnkd.in/abc','http://127.0.0.1','http://169.254.169.254','file:///etc/passwd'):
+                self.assertEqual(sources.fetch_page(u),'')
+            get.assert_not_called()
+        with patch('sources.public_url',return_value=True),patch('sources._allowed',return_value=True),patch('sources.requests.get',return_value=Mock(status_code=302,headers={'Location':'https://linkedin.com'})) as get:
+            self.assertEqual(sources.fetch_page('https://example.com'),'');self.assertFalse(get.call_args.kwargs['allow_redirects'])
+    def test_pipeline(self):
+        text='Urgent requirement: Senior Data Engineer (Azure, Databricks, Python, SQL) for our Dubai client. C2C or contract. Immediate joiners preferred. Share profiles at talent@brightpath-staffing.test'
+        ids=pipeline.ingest_paste(text);self.assertEqual(len(ids),1);self.assertEqual(pipeline.ingest_paste(text),[])
+        d=pipeline.make_draft(ids[0]);self.assertIn('unsubscribe',store.one('SELECT body FROM drafts WHERE id=?',(d,))['body'])
+    def test_diagnostics_mock(self):
+        with patch('sources.web_search',return_value=[]),patch('sources.apollo_find_people',return_value=[]),patch('agent.llm_json',return_value={'ok':True}),patch('mailer.graph_token',return_value='test'):
+            for name in diagnostics.NAMES: self.assertTrue(diagnostics.check(name)['ok'])
+        self.assertIn('NOT verified',diagnostics.status()['graph']['detail'])
+    def test_reply_sync_off_and_match(self):
+        with patch('replies.requests.get') as get: self.assertEqual(replies.poll()['checked'],0);get.assert_not_called()
+        self.assertTrue(replies.STOP.fullmatch('Please unsubscribe me.'));self.assertFalse(replies.STOP.fullmatch('How can I unsubscribe?'))
+    def test_legacy_migration(self):
+        a=self.draft();store.run("UPDATE drafts SET status='approved' WHERE id=?",(a,));store.init();self.assertEqual(store.one('SELECT status FROM drafts WHERE id=?',(a,))['status'],'pending')
+
+if __name__=='__main__': unittest.main(verbosity=2)

@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""TechNext lead portal. Run:  python3 app.py   then open http://127.0.0.1:8000"""
+import secrets
+import csv
+import io
+import time
+from datetime import timedelta, datetime
+from collections import defaultdict
+from threading import Lock
+from functools import wraps
+
+from flask import Flask, jsonify, request, send_from_directory, session, Response
+
+import config
+import mailer
+import pipeline
+import store
+import security
+import diagnostics
+import replies
+
+app = Flask(__name__, static_folder="static", static_url_path="/static")
+store.init()
+app.secret_key = config.get("SECRET_KEY") or store.kv_get("secret") or secrets.token_hex(32)
+if not store.kv_get("secret"):
+    store.kv_set("secret", app.secret_key)
+
+SIGNAL_EDITABLE = {"company", "domain", "contact_name", "contact_title", "contact_email", "status"}
+DRAFT_EDITABLE = {"to_email", "to_name", "subject", "body"}
+
+
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
+                  SESSION_COOKIE_SECURE=config.flag('HTTPS_ONLY'), PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+                  MAX_CONTENT_LENGTH=1024*1024)
+_attempts = defaultdict(list)
+_attempt_lock = Lock()
+
+
+def actor():
+    return session.get('user', 'local-test')
+
+
+def role():
+    if not security.auth_required(): return 'admin'
+    user = session.get('user')
+    users = security.accounts()
+    return users.get(user, {}).get('role') if (users or config.flag('PRODUCTION')) else session.get('role')
+
+
+def auth(fn):
+    @wraps(fn)
+    def inner(*a, **kw):
+        if not role(): return jsonify(error='login required'), 401
+        return fn(*a, **kw)
+    return inner
+
+
+def require(*roles):
+    def dec(fn):
+        @wraps(fn)
+        @auth
+        def inner(*a, **kw):
+            if role() not in roles: return bad('Insufficient permission',403)
+            return fn(*a, **kw)
+        return inner
+    return dec
+
+
+@app.before_request
+def csrf_guard():
+    # Non-simple header cannot be sent cross-origin without a successful CORS preflight.
+    if request.path.startswith('/api/') and request.method not in ('GET','HEAD','OPTIONS'):
+        if security.auth_required() and request.headers.get('X-Portal-Request') != '1':
+            return bad('Missing request protection header',403)
+        if request.headers.get('Sec-Fetch-Site') == 'cross-site':
+            return bad('Cross-site request blocked',403)
+
+
+@app.after_request
+def headers(response):
+    response.headers['X-Content-Type-Options']='nosniff'
+    response.headers['X-Frame-Options']='DENY'
+    response.headers['Referrer-Policy']='no-referrer'
+    response.headers['Cache-Control']='no-store'
+    return response
+
+
+def bad(msg, code=400): return jsonify(error=msg), code
+
+
+@app.get('/')
+def index(): return send_from_directory('static','index.html')
+
+
+@app.post('/api/login')
+def login():
+    data=request.get_json(silent=True) or {}
+    username=str(data.get('username','')).strip(); pw=str(data.get('password',''))
+    key=request.remote_addr or 'unknown'; now=time.monotonic()
+    with _attempt_lock:
+        _attempts[key]=[t for t in _attempts[key] if now-t<300]
+        if len(_attempts[key])>=10: return bad('Too many attempts. Try again in five minutes.',429)
+        _attempts[key].append(now)
+    user_role=security.login(username,pw) if len(pw)<=512 else None
+    if not user_role: return bad('Invalid username or password',401)
+    session.clear(); session.update(user=username or 'legacy-local',role=user_role); session.permanent=True
+    with store.transaction() as c: store.audit(c,actor(),'login')
+    return jsonify(ok=True)
+
+
+@app.post('/api/logout')
+def logout():
+    session.clear(); return jsonify(ok=True)
+
+
+@app.get('/api/me')
+def me(): return jsonify(auth_required=security.auth_required(),logged_in=bool(role()),user=actor(),role=role(),named_accounts=bool(security.accounts()))
+
+
+# ---------------------------------------------------------------- settings / status
+@app.get("/api/status")
+@auth
+def status():
+    prof = config.profile()
+    ok, why = mailer.can_send_now()
+    return jsonify(
+        dry_run=config.flag("DRY_RUN", True),
+        daily_cap=mailer.cap(), sent_today=mailer.sent_today(),
+        window=mailer.window(), can_send_now=ok, why_not=why,
+        ai=bool(config.get("OPENAI_API_KEY")), search=bool(config.get("BRAVE_API_KEY")),
+        apollo=bool(config.get("APOLLO_API_KEY")),
+        graph=all(config.get(k) for k in ("MS_TENANT_ID", "MS_CLIENT_ID", "MS_CLIENT_SECRET", "MS_SENDER")),
+        sender_set=config.get("SENDER_NAME").strip().lower() not in ("", "your name", "[your name]"),
+        staffing_placeholder="EDIT ME" in prof["staffing"],
+        cooldown_days=mailer.cooldown_days(),
+        role=role(), user=actor(), live_blocker=security.live_blocker(),
+        integration_checks=diagnostics.status(),
+        scan=pipeline.scan_state,
+    )
+
+
+# ---------------------------------------------------------------- signals
+@app.get("/api/signals")
+@auth
+def list_signals():
+    tier, st, q = request.args.get("tier", ""), request.args.get("status", "open"), request.args.get("q", "").lower()
+    sql, args = "SELECT * FROM signals WHERE 1=1", []
+    if st == "open":
+        sql += " AND status IN ('new','drafted')"
+    elif st != "all":
+        sql += " AND status=?"
+        args.append(st)
+    if tier:
+        sql += " AND tier=?"
+        args.append(tier)
+    sql += " ORDER BY score DESC, id DESC LIMIT 300"
+    out = [pipeline.signal_view(r) for r in store.rows(sql, args)]
+    if q:
+        out = [s for s in out if q in " ".join(str(s.get(k, "")) for k in ("company", "requirement", "location", "contact_name", "type_label")).lower()]
+    drafts = {d["signal_id"]: d["id"] for d in store.rows("SELECT id, signal_id FROM drafts WHERE status IN ('pending','approved')")}
+    for s in out:
+        s["draft_id"] = drafts.get(s["id"])
+    return jsonify(out)
+
+
+@app.post("/api/signals/paste")
+@auth
+def paste():
+    body = request.get_json(silent=True) or {}
+    ids = pipeline.ingest_paste(body.get("text", ""), body.get("url", "").strip())
+    if not ids:
+        return bad("Nothing new to add. The text was empty, too short, or already in the portal.")
+    return jsonify(ids=ids)
+
+
+@app.post("/api/scan")
+@auth
+def start_scan():
+    if not config.get("BRAVE_API_KEY"):
+        return bad("Add BRAVE_API_KEY to .env to scan the web.")
+    return jsonify(started=pipeline.scan_in_background())
+
+
+@app.patch("/api/signals/<int:sid>")
+@auth
+def patch_signal(sid):
+    data = {k: v for k, v in (request.get_json(silent=True) or {}).items() if k in SIGNAL_EDITABLE}
+    if not data:
+        return bad("Nothing to change")
+    if "contact_email" in data:
+        data["contact_email"] = data["contact_email"].strip().lower()
+    with store.transaction() as c:
+        if not c.execute('SELECT 1 FROM signals WHERE id=?',(sid,)).fetchone(): return bad('Signal not found',404)
+        if {'company','domain'} & data.keys() and c.execute("SELECT 1 FROM drafts WHERE signal_id=? AND status IN ('approved','sending','uncertain')",(sid,)).fetchone():
+            return bad('Cancel queued approval before changing company identity.',409)
+        c.execute(f"UPDATE signals SET {', '.join(k + '=?' for k in data)} WHERE id=?",(*data.values(),sid))
+    pipeline.rescore(sid)
+    return jsonify(ok=True)
+
+
+@app.post("/api/signals/<int:sid>/find_contact")
+@auth
+def find_contact(sid):
+    if not config.get("APOLLO_API_KEY"):
+        return bad("Add APOLLO_API_KEY to .env to look up contacts.")
+    try:
+        return jsonify(name=pipeline.find_contact(sid))
+    except Exception as e:
+        return bad(str(e)[:300])
+
+
+@app.post("/api/signals/<int:sid>/draft")
+@auth
+def draft_signal(sid):
+    try:
+        did = pipeline.make_draft(sid)
+    except ValueError as e:
+        return bad(str(e), 404)
+    store.run("UPDATE signals SET status='drafted' WHERE id=? AND status='new'", (sid,))
+    return jsonify(draft_id=did)
+
+
+# ---------------------------------------------------------------- drafts
+@app.get("/api/drafts")
+@auth
+def list_drafts():
+    st = request.args.get("status", "pending")
+    sql = ("SELECT d.*, s.company, s.signal_type, s.tier, s.score FROM drafts d LEFT JOIN signals s ON s.id=d.signal_id ")
+    if st == "history":
+        rows = store.rows(sql + "WHERE d.status IN ('sent','failed','rejected','uncertain','sending') ORDER BY d.id DESC LIMIT 100")
+    else:
+        rows = store.rows(sql + "WHERE d.status IN ('pending','approved') ORDER BY d.status, s.score DESC")
+    return jsonify(rows)
+
+
+@app.patch("/api/drafts/<int:did>")
+@auth
+def patch_draft(did):
+    data = {k: str(v) for k,v in (request.get_json(silent=True) or {}).items() if k in DRAFT_EDITABLE}
+    if 'to_email' in data: data['to_email']=data['to_email'].strip().lower()
+    with store.transaction() as c:
+        d=c.execute('SELECT status FROM drafts WHERE id=?',(did,)).fetchone()
+        if not d or d['status']!='pending': return bad('Only pending drafts can be edited.',409)
+        if data:
+            c.execute(f"UPDATE drafts SET {', '.join(k+'=?' for k in data)} WHERE id=?",(*data.values(),did))
+            store.audit(c,actor(),'edit',did)
+    return jsonify(ok=True)
+
+
+@app.post('/api/drafts/<int:did>/approve')
+@require('admin','approver')
+def approve(did):
+    err,code=mailer.approve(did,actor())
+    if err: return bad(err,code)
+    return jsonify(ok=True,note='Approved for current mode. Sending remains subject to guardrails.')
+
+
+@app.post('/api/drafts/<int:did>/reject')
+@require('admin','approver')
+def reject(did):
+    if not mailer.reject(did,actor()): return bad('Draft cannot be rejected now.',409)
+    return jsonify(ok=True)
+
+
+@app.post('/api/send_now')
+@require('admin','approver')
+def send_now(): return jsonify(result=mailer.send_next())
+
+
+@app.post('/api/drafts/<int:did>/resolve')
+@require('admin')
+def resolve(did):
+    # Never resend an uncertain message. Admin checks Sent Items / message trace first.
+    data=request.get_json(silent=True) or {}; outcome=data.get('outcome'); note=str(data.get('note','')).strip()
+    if outcome not in ('sent','failed') or len(note)<10: return bad('Provide verified outcome and a reconciliation note.')
+    with store.transaction() as c:
+        d=mailer.joined(c,did)
+        if not d or d['status'] not in ('sending','uncertain'): return bad('No interrupted send to resolve.',409)
+        if d['status']=='sending' and (time.time()-datetime.fromisoformat(d['claimed_at']).timestamp())<180:
+            return bad('Transport may still be in progress.',409)
+        c.execute('UPDATE drafts SET status=?,sent_at=?,dry_run=?,error=? WHERE id=?',(outcome,store.now() if outcome=='sent' else None,d['approval_mode'],note[:500],did))
+        store.audit(c,actor(),'resolve_'+outcome,did,note[:500])
+    return jsonify(ok=True)
+
+
+@app.post('/api/integrations/<name>/check')
+@require('admin')
+def integration_check(name):
+    try: return jsonify(diagnostics.check(name))
+    except ValueError as e: return bad(str(e))
+
+
+@app.post('/api/replies/check')
+@require('admin')
+def check_replies():
+    try: return jsonify(replies.poll())
+    except Exception: return bad('Mailbox read failed. Verify Graph read permissions and settings.',502)
+
+
+@app.get('/api/audit')
+@require('admin')
+def audit_list(): return jsonify(store.rows('SELECT * FROM audit ORDER BY id DESC LIMIT 200'))
+
+
+@app.get('/api/export/leads.csv')
+@auth
+def export_leads():
+    fields=['id','company','domain','requirement','signal_type','contact_name','contact_title','contact_email','score','tier','url','status']
+    buf=io.StringIO(); writer=csv.DictWriter(buf,fieldnames=fields); writer.writeheader()
+    for row in store.rows('SELECT '+','.join(fields)+' FROM signals ORDER BY score DESC'):
+        writer.writerow({k:("'"+v if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@','\t','\r')) else v) for k,v in row.items()})
+    return Response(buf.getvalue(),mimetype='text/csv',headers={'Content-Disposition':'attachment; filename=technext_leads.csv'})
+
+
+# ---------------------------------------------------------------- suppression list
+@app.get("/api/suppression")
+@auth
+def sup_list():
+    return jsonify(store.rows("SELECT * FROM suppression ORDER BY added_at DESC"))
+
+
+@app.post("/api/suppression")
+@require("admin","approver")
+def sup_add():
+    data = request.get_json(silent=True) or {}
+    val = (data.get("value") or "").strip().lower()
+    if not (mailer.EMAIL_OK.fullmatch(val) or ("@" not in val and mailer.domain(val)==val and "." in val)):
+        return bad("Enter an email address or a domain.")
+    with store.transaction() as c:
+        c.execute("INSERT OR REPLACE INTO suppression(value,reason,added_at) VALUES(?,?,?)", (val, data.get("reason", "manual"), store.now()))
+        store.audit(c,actor(),"suppress",detail=val)
+    return jsonify(ok=True)
+
+
+@app.delete("/api/suppression/<path:val>")
+@require("admin")
+def sup_del(val):
+    with store.transaction() as c:
+        c.execute("DELETE FROM suppression WHERE value=?", (val.lower(),))
+        store.audit(c,actor(),"unsuppress",detail=val.lower())
+    return jsonify(ok=True)
+
+
+if __name__ == '__main__':
+    host=config.get('HOST','127.0.0.1')
+    security.startup_check(host)
+    mailer.start_worker(); pipeline.start_scheduler(); replies.start_worker()
+    if config.flag('PRODUCTION'):
+        from waitress import serve
+        serve(app,host=host,port=config.num('PORT',8000),threads=4)
+    else:
+        app.run(host=host,port=config.num('PORT',8000),threaded=True)

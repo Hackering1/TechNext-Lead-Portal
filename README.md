@@ -1,0 +1,59 @@
+# TechNext Lead Portal - hardened MVP
+
+Find and rank staffing requirements, vendor empanelments, staffing partnerships and project/tenders. Import pasted posts, use public search results, find contacts through Apollo, review pitches and queue approved Microsoft Graph email. No LinkedIn login or scraping. No live emails or API calls were made in preparing this release.
+
+## Windows local setup
+
+From this directory in PowerShell:
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+.\.venv\Scripts\python.exe backend_test.py
+.\.venv\Scripts\python.exe selftest.py
+.\.venv\Scripts\python.exe app.py
+```
+
+Open http://127.0.0.1:8000. The default configuration is local-only, DRY_RUN=1, AUTO_SEND=0, no scheduled scans, and reply reading disabled. Add a pasted post under Add, generate a draft, approve, then click Send next approved now to simulate delivery (during the permitted sending window). Tests use isolated temporary databases and simulated timing. Keep the original database backup when upgrading; the schema updates on startup without deleting existing rows. Old unbound approvals return to pending for re-review.
+
+## Named users
+
+Create accounts locally, with a unique password of at least 14 characters:
+
+```powershell
+.\.venv\Scripts\python.exe manage_users.py admin admin
+.\.venv\Scripts\python.exe manage_users.py reviewer approver
+.\.venv\Scripts\python.exe manage_users.py researcher operator
+```
+
+Admin can check integrations, reconcile interrupted sends, inspect audit events and remove suppressions. Approvers can approve/reject/send and add suppressions. Operators can discover, edit and draft leads but not approve/send. Account passwords are PBKDF2 hashes in private accounts.json. The file is not included in the release. Legacy shared passwords are supported only for local testing, and change-me is rejected. Never publish .env, accounts.json, portal.db or logs with personal data.
+
+## Integrations
+
+Fill in .env locally, not in chat. Use Setup > Integration diagnostics > Test connection for each service. Checks may use quota. They are explicit, never automatic. They verify search response, Apollo people search (not email enrichment), OpenAI JSON response, and Microsoft OAuth token (not Mail.Send permission or delivery). Diagnostics are timestamped and not a guarantee of ongoing availability. Configure a model actually available on your OpenAI account; the existing example model was not live verified. API responses/plans may differ. To verify enrichment, explicitly select Find contact on a suitable lead; that can consume Apollo credits.
+
+- Brave Search: BRAVE_API_KEY
+- Apollo: APOLLO_API_KEY
+- OpenAI: OPENAI_API_KEY and OPENAI_MODEL (default gpt-6-luna). Both extraction and drafting use this provider. No extra SDK is needed. API usage can incur charges even in DRY_RUN; for no AI cost leave OPENAI_API_KEY empty. Existing rules and templates remain available.
+- Microsoft Graph: MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET, MS_SENDER
+
+The original profile.json facts are retained as supplied, not independently verified. Replace the staffing placeholder with approved, accurate offerings, review all facts and set PROFILE_CONFIRMED=1 only after confirmation. Set the actual sender and company address. No guessed offerings were added.
+
+## Production pilot (do not expose a local development server)
+
+1. Back up portal.db, create named accounts and a random SECRET_KEY (e.g. `python -c "import secrets; print(secrets.token_hex(32))"`).
+2. Configure PRODUCTION=1, HTTPS_ONLY=1, SECRET_KEY, HOST=127.0.0.1. Run app.py using the included Waitress path. Terminate HTTPS at your own nginx reverse proxy, bind to loopback and keep the internal port private. Example nginx site is included. Configure appropriate host validation, firewall, backups, rate limits and monitoring with your IT admin. This sample is not deployed or verified on your server.
+3. Register and scope the Microsoft Graph app to the specific sender mailbox. Use only necessary permissions; verify Mail.Send and mailbox scope in Entra/Exchange. If enabling reply sync, separately approve Mail.Read for only that mailbox. Verify SPF/DKIM/DMARC and your company's outreach/privacy policies.
+4. Keep AUTO_SEND=0 and EXTERNAL_OUTREACH_ENABLED=0. Fill LIVE_TEST_RECIPIENTS with only your own approved internal test address. Set DRY_RUN=0 and LIVE_SEND_ENABLED=1 only after previous checks and profile approval. Restart. Create a NEW draft to the internal address and explicitly approve it in live mode. Old test approvals cannot send live; reject them and create fresh drafts. Click Send next approved now during business hours; confirm Graph acceptance, Sent Items and actual receipt.
+5. Only after authorized review of live results, consider enabling EXTERNAL_OUTREACH_ENABLED=1. AUTO_SEND=1 is optional and still requires per-draft approval. Keep outreach relevant and compliant with local law and service terms. No automated LinkedIn access.
+
+## Guardrails and limitations
+
+- Maximum 30 sends/day, weekdays 09:30-18:00 IST (18:00 excluded), at least 60 seconds between real sends, minimum 30-day cooldown. Configuration cannot loosen live safety limits. Test and live history are counted separately. Explicitly approved drafts are bound to current mode; no automatic promotion.
+- SQLite transactions serialize queue approval and claim across processes sharing the database. A draft in sending/uncertain never auto-retries. Admin must reconcile it with Sent Items/message trace. Graph 202 means accepted, not actual delivery. No guarantee of exactly-once external delivery is possible. Suppression is rechecked immediately before transport, but an opt-out arriving after transmission cannot recall an email.
+- Company cooldown matches normalized name, recorded website domain and business recipient domain. Aliases, subsidiaries and differently spelled names may require manual identity verification; this is not a global company registry.
+- Public page fetching defaults off. Direct LinkedIn and lnkd.in requests, redirects, and resolved non-public addresses are blocked when fetching is enabled. DNS checks alone do not defeat all DNS-rebinding/proxy threats: enforce network egress restrictions before enabling public page fetching in production.
+- Reply sync is optional and disabled by default. It checks the latest 50 inbox messages every five minutes if enabled, or via Setup. Only clear opt-out phrases from known live recipients are automatically suppressed; manual review of ambiguous, older and forwarded replies remains required. No bodies are stored. Do not use it on a shared personal mailbox without approval.
+- CSV export supports manual CRM import; no external CRM vendor or credentials were specified. No direct CRM synchronization. SQLite retained for compatibility; multi-instance PostgreSQL migration is not included. Use a single deployment, durable local database, and regular backups. Audit events are useful operational records, not tamper-proof compliance storage.
+- No live services, production HTTPS, or real email delivery have been verified in the build environment. Full Flask integration and browser UI tests are required locally. A database-backed system is not an automatic guarantee of compliance.
