@@ -122,7 +122,7 @@ def _read_scan_notice(reader, url):
 def _review_existing_notices(reader):
     after = int(store.kv_get("discovery_notice_cursor", "0"))
     candidates = store.rows("""
-        SELECT id, url, requirement, roles, skills, deadline FROM signals AS s
+        SELECT id, url, raw_text, requirement, roles, skills, deadline FROM signals AS s
         WHERE s.status='new' AND s.notice IS NULL AND s.source <> 'paste' AND s.url <> ''
           AND NOT EXISTS (SELECT 1 FROM drafts WHERE signal_id=s.id)
         ORDER BY CASE WHEN s.id > ? THEN 0 ELSE 1 END, s.id LIMIT 6
@@ -131,9 +131,14 @@ def _review_existing_notices(reader):
         sid = row["id"]
         store.kv_set("discovery_notice_cursor", str(sid))
         notice = _read_scan_notice(reader, row["url"])
-        if not notice:
+        supplier_excerpt = not notice and agent.is_supplier_catalog(
+            "\n".join((row["raw_text"] or "", row["requirement"] or ""))
+        )
+        if not notice and not supplier_excerpt:
+            _log(f"Lead #{sid}: original notice unavailable ({reader.last_failure}).")
             continue
-        analysis = agent.analyze(notice["text"], notice["url"], require_buyer=True)
+        analysis = (agent.analyze(notice["text"], notice["url"], require_buyer=True) if notice
+                    else {"supplier_page": True, "notice_contact": {}})
         metadata = _notice_metadata(notice, analysis)
         updated = False
         filtered = False
@@ -158,7 +163,8 @@ def _review_existing_notices(reader):
                 updated = True
         if filtered:
             scan_state["vendor_pages_filtered"] += 1
-            _log(f"Lead #{sid}: filtered a supplier services page.")
+            evidence = "original notice" if notice else "saved search evidence"
+            _log(f"Lead #{sid}: filtered a supplier services page using {evidence}.")
         if updated:
             rescore(sid)
             _log(f"Lead #{sid}: read original notice ({notice['format'].upper()}).")

@@ -21,6 +21,10 @@ _REDIRECTS = {301, 302, 303, 307, 308}
 _NOTICE_LINK = re.compile(r"\b(?:notice|tender|bid documents?|rfp|rfq|notification|scope of work)\b", re.I)
 
 
+class _Unavailable(ValueError):
+    pass
+
+
 class _PublicConnection(http.client.HTTPSConnection):
     def __init__(self, host, address, timeout):
         super().__init__(host, timeout=timeout)
@@ -73,9 +77,9 @@ def _request(url, limit):
         if status != 200:
             return status, headers, b""
         if headers.get("content-encoding", "identity").lower() != "identity":
-            raise ValueError("Unsupported response compression")
+            raise _Unavailable("publisher sent an unsupported transfer encoding")
         if int(headers.get("content-length", "0")) > limit:
-            raise ValueError("Notice exceeds download limit")
+            raise _Unavailable("document exceeds the download limit")
         deadline = time.monotonic() + 10
         body = bytearray()
         while len(body) <= limit:
@@ -85,7 +89,7 @@ def _request(url, limit):
             if not chunk:
                 return status, headers, bytes(body)
             body.extend(chunk)
-        raise ValueError("Notice exceeds download limit")
+        raise _Unavailable("document exceeds the download limit")
     finally:
         conn.close()
 
@@ -124,6 +128,7 @@ def _html_text(body, url):
 class NoticeReader:
     def __init__(self):
         self.robots = {}
+        self.last_failure = ""
 
     def _allowed(self, url):
         _, host = _origin(url)
@@ -132,7 +137,7 @@ class NoticeReader:
             status, _, body = _request(f"https://{host}/robots.txt", 128 * 1024)
             if status in (404, 410):
                 bot.allow_all = True
-            elif status == 200:
+            elif status == 200 and not body.lstrip().startswith(b"<"):
                 bot.parse(body.decode("utf-8", errors="replace").splitlines())
             else:
                 bot.disallow_all = True
@@ -142,17 +147,24 @@ class NoticeReader:
     def _read(self, url, follow_pdf=True):
         for _ in range(3):
             if not self._allowed(url):
-                return None
+                raise _Unavailable("publisher robots policy could not be read or does not allow access")
             status, headers, body = _request(url, MAX_BODY)
             if status in _REDIRECTS and headers.get("location"):
                 url = urljoin(url, headers["location"])
                 continue
             if status != 200:
-                return None
+                raise _Unavailable(f"publisher returned HTTP {status}")
             mime = headers.get("content-type", "").split(";", 1)[0].strip().lower()
             if mime == "application/pdf" or body.startswith(b"%PDF-"):
-                text = _pdf_text(body)
-                return {"text": text, "url": url, "format": "pdf"} if text else None
+                try:
+                    text = _pdf_text(body)
+                except subprocess.TimeoutExpired as error:
+                    raise _Unavailable("PDF text extraction reached its time limit") from error
+                except subprocess.SubprocessError as error:
+                    raise _Unavailable("PDF text extraction failed") from error
+                if not text:
+                    raise _Unavailable("PDF has no readable text layer")
+                return {"text": text, "url": url, "format": "pdf"}
             if mime in ("text/html", "application/xhtml+xml"):
                 text, attachment = _html_text(body, url)
                 if follow_pdf and attachment:
@@ -163,11 +175,21 @@ class NoticeReader:
             if mime == "text/plain":
                 text = body.decode("utf-8", errors="replace").strip()[:MAX_TEXT]
                 return {"text": text, "url": url, "format": "text"} if text else None
-            return None
-        return None
+            raise _Unavailable("publisher response is not a supported notice")
+        raise _Unavailable("publisher exceeded the redirect limit")
 
     def read(self, url, follow_pdf=True):
+        self.last_failure = ""
         try:
-            return self._read(url, follow_pdf)
-        except (OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError):
-            return None
+            result = self._read(url, follow_pdf)
+            self.last_failure = "" if result else "notice did not contain readable text"
+            return result
+        except _Unavailable as error:
+            self.last_failure = str(error)
+        except ssl.SSLError:
+            self.last_failure = "publisher TLS connection could not be verified"
+        except (socket.gaierror, ValueError):
+            self.last_failure = "publisher URL or public address could not be verified"
+        except (OSError, http.client.HTTPException):
+            self.last_failure = "publisher connection timed out or was unavailable"
+        return None
