@@ -501,6 +501,19 @@ class HybridDiscoveryChecks(unittest.TestCase):
         self.assertEqual([call.args[0] for call in request.call_args_list],
                          ["https://agency.example.org/robots.txt", url, pdf_url])
 
+    def test_existing_supplier_is_filtered_when_publisher_blocks_staging(self):
+        url = "https://supplier.example.org/it-staffing-services/"
+        sid = store.run("INSERT INTO signals(status,source,url,raw_text,requirement) VALUES(?,?,?,?,?)",
+                        ("new", "Brave fallback / Staffing partnerships", url, "IT Staffing Services",
+                         "Trigent offers ready-to-deploy data engineering staffing resources."))
+        with patch.dict(os.environ, {"READ_PUBLIC_NOTICES": "1", "BRAVE_API_KEY": ""}), patch(
+            "notice_reader.NoticeReader.read", return_value=None
+        ):
+            pipeline.scan()
+        self.assertEqual(store.one("SELECT status FROM signals WHERE id=?", (sid,))["status"], "ignored")
+        self.assertEqual(pipeline.scan_state["vendor_pages_filtered"], 1)
+        self.assertIn("using saved search evidence", " ".join(pipeline.scan_state["log"]))
+
     def test_alert_status_explains_missing_and_invalid_urls_without_exposing_them(self):
         import rss_discovery
         with patch.dict(os.environ, {'GOOGLE_ALERTS_ENABLED': '0', 'RSS_VENDOR_EMPANELMENT': '',

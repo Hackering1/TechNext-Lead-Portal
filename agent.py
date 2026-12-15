@@ -57,6 +57,10 @@ VENDOR_OFFER_RE = re.compile(
 MAX_NOTICE_TEXT = 100_000
 
 
+def is_supplier_catalog(text):
+    return not BUYER_EVIDENCE_RE.search(text) and bool(VENDOR_OFFER_RE.search(text))
+
+
 def notice_contact(text, *, designated_only=False):
     """Return the first contact block or explicitly labeled channels in the saved notice."""
     blocks = list(NOTICE_CONTACT_RE.finditer(text))
@@ -291,7 +295,7 @@ def analyze(text, url="", *, require_buyer=False):
         buyer = BUYER_EVIDENCE_RE.search(text)
         evidenced = bool(len(evidence) >= 15 and _normalized_text(evidence) in _normalized_text(text)
                           and BUYER_EVIDENCE_RE.search(evidence))
-        out["supplier_page"] = buyer is None and bool(VENDOR_OFFER_RE.search(text))
+        out["supplier_page"] = is_supplier_catalog(text)
         out["relevant"] = bool(out["relevant"] and (evidenced if mode == "ai" else buyer)
                                and not out["supplier_page"])
         if mode == "rules":
