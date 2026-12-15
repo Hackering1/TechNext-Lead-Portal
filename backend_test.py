@@ -273,6 +273,38 @@ class HybridDiscoveryChecks(unittest.TestCase):
             self.assertEqual(pipeline.discover_domain(sid)['status'],'review')
             self.assertEqual(store.one('SELECT domain FROM signals WHERE id=?',(sid,))['domain'],'')
 
+    def test_website_evidence_can_span_snippet_and_homepage_title(self):
+        import domain_discovery
+        results = [
+            {'url': 'https://exampletech.com/home', 'title': 'ExampleTech',
+             'snippet': 'Welcome to ExampleTech Systems, the official technology company website.'},
+            {'url': 'https://exampletechsystems.com/home', 'title': 'ExampleTech',
+             'snippet': 'Welcome to ExampleTech Systems, the official technology company website.'},
+            {'url': 'https://exampletechsystems.com/about', 'title': 'ExampleTech Systems', 'snippet': ''},
+        ]
+        with patch('sources.web_search', return_value=results):
+            candidates = domain_discovery.lookup('ExampleTech Systems')
+        self.assertEqual(domain_discovery.unique_high(candidates), 'exampletechsystems.com')
+        self.assertEqual(domain_discovery.unique_high([
+            {'domain': 'exampletechsystems.com', 'confidence': 'high'},
+            {'domain': 'support.exampletechsystems.com', 'confidence': 'review'},
+        ]), 'exampletechsystems.com')
+
+    def test_official_directory_matches_only_the_named_organization(self):
+        cases = [('CSIR CCMB', 'ccmb.res.in'),
+                 ('Housing And Urban Planning Department Uttar Pradesh', 'awas.upsdc.gov.in')]
+        with patch.dict(os.environ, {'BRAVE_API_KEY': 'mock'}), patch('sources.web_search') as brave:
+            for company, domain in cases:
+                with self.subTest(company=company):
+                    sid = store.run("INSERT INTO signals(company,status) VALUES(?,'new')", (company,))
+                    result = pipeline.discover_domain(sid, 'discovery')
+                    self.assertEqual(result['status'], 'saved')
+                    self.assertEqual(result['domain'], domain)
+                    self.assertIn('https://', result['candidates'][0]['evidence_url'])
+                    self.assertEqual(store.one('SELECT domain FROM signals WHERE id=?', (sid,))['domain'], domain)
+            brave.assert_not_called()
+        self.assertIsNone(pipeline.domain_discovery.directory_match('CSIR'))
+
     def test_rss_parse_and_validation(self):
         import rss_discovery as rss
         data=b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>IT staffing vendor needed</title><link href="https://www.google.com/url?url=https%3A%2F%2Fcompany.com%2Fnotice"/><content>Data engineering &amp; analytics</content></entry></feed>'
@@ -297,6 +329,37 @@ class HybridDiscoveryChecks(unittest.TestCase):
             <link rel="alternate" href="https://company.com/other"/>
         </entry></feed>"""
         self.assertEqual([result['url'] for result in rss.parse(data)], ['https://company.com/notice'])
+
+    def test_rss_reports_empty_feeds_separately_from_unusable_entries(self):
+        import rss_discovery as rss
+        stats = {}
+        feed = b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Unusable entry with no link</title></entry></feed>'
+        self.assertEqual(rss.parse(feed, stats=stats), [])
+        self.assertEqual(stats['entries'], 1)
+        self.assertEqual(rss.parse(b'<feed xmlns="http://www.w3.org/2005/Atom"/>', stats=stats), [])
+        self.assertEqual(stats['entries'], 0)
+
+    def test_empty_alert_topics_rotate_through_bounded_brave_fallback(self):
+        import rss_discovery as rss
+        feeds = [(label, 'unused') for label, _ in rss.FEEDS[:5]]
+        record = {'url': 'https://notices.example.test/data-tender', 'title': 'Data engineering staffing partnership',
+                  'snippet': 'Looking for a staffing partner for data engineering.'}
+        with patch.dict(os.environ, {'BRAVE_API_KEY': 'mock', 'DOMAIN_AUTO_DISCOVERY': '0'}), patch(
+            'rss_discovery.configured', return_value=feeds
+        ), patch('rss_discovery.fetch', return_value=[]), patch('config.queries', return_value=[]), patch(
+            'sources.web_search', return_value=[record]
+        ) as search:
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state['rss_empty_feeds'], 5)
+            self.assertEqual(pipeline.scan_state['rss_fallback_searches'], 3)
+            self.assertIn('Google published 0 entries', ' '.join(pipeline.scan_state['log']))
+            self.assertEqual(pipeline.scan_state['new'], 1)
+            self.assertEqual(store.one('SELECT source FROM signals')['source'], 'Brave fallback / ' + feeds[0][0])
+            pipeline.scan()
+            expected = [feeds[i][0] for i in [0, 1, 2, 3, 4, 0]]
+            self.assertEqual([call.args[0] for call in search.call_args_list],
+                             [rss.FALLBACK_QUERIES[label] for label in expected])
+            self.assertEqual(pipeline.scan_state['new'], 0)
 
     def test_scan_outcome_distinguishes_provider_failures_from_empty_results(self):
         feed_error = RuntimeError('provider unavailable')
@@ -329,7 +392,7 @@ class HybridDiscoveryChecks(unittest.TestCase):
 
     def test_discovery_matches_older_websites_even_with_no_new_results(self):
         first = store.run("INSERT INTO signals(company,status) VALUES(?,'new')", ('No match Ltd',))
-        second = store.run("INSERT INTO signals(company,status) VALUES(?,'new')", ('CSIR CCMB',))
+        second = store.run("INSERT INTO signals(company,status) VALUES(?,'new')", ('Second Research Institute',))
         fixed = store.run("INSERT INTO signals(company,domain,status) VALUES(?,?,'new')",
                           ('Existing Ltd', 'existing.com'))
         candidate = {'domain': 'ccmb.res.in', 'confidence': 'high'}
@@ -345,7 +408,7 @@ class HybridDiscoveryChecks(unittest.TestCase):
             pipeline.scan()
             self.assertEqual(pipeline.scan_state['new'], 0)
             self.assertEqual(pipeline.scan_state['domains_saved'], 1)
-            self.assertEqual([args[0][0] for args in lookup.call_args_list], ['No match Ltd', 'CSIR CCMB'])
+            self.assertEqual([args[0][0] for args in lookup.call_args_list], ['No match Ltd', 'Second Research Institute'])
         self.assertFalse(store.one('SELECT domain FROM signals WHERE id=?', (first,))['domain'])
         self.assertEqual(store.one('SELECT domain FROM signals WHERE id=?', (second,))['domain'], 'ccmb.res.in')
         self.assertEqual(store.one('SELECT domain FROM signals WHERE id=?', (fixed,))['domain'], 'existing.com')

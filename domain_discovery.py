@@ -10,6 +10,14 @@ _UNKNOWN = {'unknown', 'unknown company', 'unverified company', 'not known', 'co
 _BLOCKED = set('linkedin.com lnkd.in facebook.com instagram.com x.com twitter.com youtube.com wikipedia.org indeed.com naukri.com glassdoor.com foundit.in crunchbase.com apollo.io zoominfo.com google.com bing.com justdial.com indiamart.com tradeindia.com tendersontime.com tenderdetail.com gem.gov.in eprocure.gov.in etenders.gov.in medium.com reddit.com github.com wordpress.com blogspot.com greenhouse.io lever.co myworkdayjobs.com gmail.com outlook.com yahoo.com'.split())
 _RESERVED = set('localhost local internal invalid test example onion home lan arpa alt'.split())
 _LABEL = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$')
+_HOME_PATHS = {'', '/', '/home', '/index.html', '/index.aspx'}
+
+# Exact organization names, with the public directory that lists each site.
+_DIRECTORY_SITES = {
+    'csir ccmb': ('https://www.ccmb.res.in/', 'https://www.csir.res.in/en/csir-laboratoriesinstitutes-contacts-details'),
+    'housing and urban planning department uttar pradesh': (
+        'https://awas.upsdc.gov.in/Home', 'https://agra.nic.in/departments/'),
+}
 
 
 def _words(value):
@@ -37,6 +45,16 @@ def _host(url):
         return host
     except (TypeError, ValueError):
         return ''
+
+
+def directory_match(company):
+    record = _DIRECTORY_SITES.get(' '.join(_words(company)))
+    if not record:
+        return None
+    url, evidence = record
+    return {'domain': _host(url), 'title': company, 'url': url,
+            'snippet': 'Listed in an official organization directory.',
+            'confidence': 'high', 'evidence_url': evidence}
 
 
 def lookup(company):
@@ -68,11 +86,12 @@ def lookup(company):
         if short_units and stem in words[:-1] and stem != words[-1]:
             continue
         acronym_evidence = len(words) >= 3 and len(stem) >= 4 and stem.upper() in re.findall(r'\b[A-Z]{4,12}\b', title_text) and full_evidence
-        if not ((title_match and (exact_host or unit_host)) or acronym_evidence):
+        name_in_title = title_match or (full_evidence and bool(title.intersection(words)))
+        if not ((name_in_title and (exact_host or unit_host)) or acronym_evidence):
             continue
         p = urlsplit(result['url'])
-        strong = bool(p.scheme == 'https' and title_match and (exact_host or unit_host)
-                      and len(stem) >= 4 and p.path in ('', '/'))
+        strong = bool(p.scheme == 'https' and name_in_title and (exact_host or unit_host)
+                      and len(stem) >= 4 and p.path.lower().rstrip('/') in _HOME_PATHS)
         candidate = {'domain': host, 'title': title_text, 'snippet': snippet_text,
                      'url': p.scheme + '://' + host + (p.path or '/'),
                      'confidence': 'high' if strong else 'review'}
@@ -88,5 +107,11 @@ def suggest(company):
 
 
 def unique_high(candidates):
-    """Only a single strong candidate is eligible for automatic saving."""
-    return candidates[0]['domain'] if len(candidates) == 1 and candidates[0]['confidence'] == 'high' else ''
+    """Allow one strong site and its subdomains, but keep competing sites for review."""
+    strong = [candidate['domain'] for candidate in candidates if candidate['confidence'] == 'high']
+    if len(strong) != 1:
+        return ''
+    domain = strong[0]
+    if any(c['domain'] != domain and not c['domain'].endswith('.' + domain) for c in candidates):
+        return ''
+    return domain

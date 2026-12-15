@@ -116,6 +116,13 @@ def _match_open_lead_websites(budget):
             result = discover_domain(sid, "discovery")
             if result["status"] == "saved":
                 scan_state["domains_saved"] += 1
+                _log(f"Lead #{sid}: saved website {result['domain']}.")
+            elif result["status"] == "review":
+                scan_state["domains_review"] += 1
+                _log(f"Lead #{sid}: website candidates need review.")
+            elif result["status"] == "none":
+                scan_state["domains_unmatched"] += 1
+                _log(f"Lead #{sid}: no reliable website candidate.")
         except (ValueError, LookupError):
             scan_state["errors"] += 1
             _log(f"Website lookup unavailable for lead #{sid}.")
@@ -135,7 +142,8 @@ def discover_domain(signal_id, actor="operator"):
         raise ValueError("Another website lookup is running. Retry after it finishes.")
     try:
         try:
-            candidates = domain_discovery.lookup(row["company"])
+            verified = domain_discovery.directory_match(row["company"])
+            candidates = [verified] if verified else domain_discovery.lookup(row["company"])
         except Exception:
             raise ValueError("Website search failed. Check Brave Search quota and diagnostics.") from None
     finally:
@@ -149,7 +157,8 @@ def discover_domain(signal_id, actor="operator"):
                     and not any((current[k] or "").strip() for k in ("domain","contact_email","contact_name","contact_title"))
                     and not c.execute("SELECT 1 FROM drafts WHERE signal_id=?", (signal_id,)).fetchone()):
                 c.execute("UPDATE signals SET domain=? WHERE id=?", (domain,signal_id))
-                store.audit(c,actor,"domain_high_match",detail=f"Lead #{signal_id}: {domain}; heuristic website match")
+                evidence = f"official directory {verified['evidence_url']}" if verified else "high-confidence search match"
+                store.audit(c, actor, "domain_high_match", detail=f"Lead #{signal_id}: {domain}; {evidence}")
                 return {"status":"saved","domain":domain,"candidates":candidates}
     return {"status":"review" if candidates else "none","domain":"","candidates":candidates}
 
@@ -165,7 +174,10 @@ def scan(max_new=60, _reserved=False):
     try:
         done = 0
         max_new = max(1, min(60, max_new))
-        def collect(results, label, ceiling, fetch_pages=False):
+        have_brave = bool(config.get("BRAVE_API_KEY"))
+        empty_topics = []
+
+        def collect(results, label, ceiling, fetch_pages=False, published=None):
             nonlocal done, successful_sources
             fresh = 0
             for res in results:
@@ -190,32 +202,52 @@ def scan(max_new=60, _reserved=False):
                 row = store.one("SELECT * FROM signals WHERE id=?",(sid,))
                 if row["status"] == "new":
                     scan_state["relevant"] += 1
-            _log(f"{label}: {len(results)} results, {fresh} new")
+            count = f"Google published {published} entries, {len(results)} usable" if published is not None else f"{len(results)} results"
+            _log(f"{label}: {count}, {fresh} new")
             successful_sources += 1
 
+        def search(query, label, freshness, *, count=20, fetch_pages=False):
+            try:
+                results = sources.web_search(query, freshness, count=count)
+            except Exception:
+                scan_state["errors"] += 1
+                _log(label + ": search failed; check provider quota")
+                return
+            collect(results, label, max_new, fetch_pages)
+
         # Reserve part of the global budget for Brave when both sources are enabled.
-        rss_limit = max_new//2 if config.get("BRAVE_API_KEY") else max_new
+        rss_limit = max(1, max_new // 2) if have_brave else max_new
         for label, url in rss_discovery.configured():
             if done >= rss_limit:
                 break
             try:
-                results = rss_discovery.fetch(url)
+                stats = {}
+                results = rss_discovery.fetch(url, stats=stats)
             except Exception:
                 scan_state["errors"] += 1
                 _log("Google Alerts / "+label+": feed unavailable or invalid")
                 continue
-            collect(results,"Google Alerts / "+label,rss_limit)
-        if config.get("BRAVE_API_KEY"):
+            published = stats.get("entries", len(results))
+            if not published:
+                scan_state["rss_empty_feeds"] += 1
+                if label in rss_discovery.FALLBACK_QUERIES:
+                    empty_topics.append(label)
+            collect(results, "Google Alerts / " + label, rss_limit, published=published)
+        if have_brave:
+            if empty_topics:
+                start = int(store.kv_get("discovery_rss_fallback_cursor", "0"))
+                for offset in range(min(3, len(empty_topics))):
+                    if done >= max_new:
+                        break
+                    index = (start + offset) % len(empty_topics)
+                    label = empty_topics[index]
+                    scan_state["rss_fallback_searches"] += 1
+                    search(rss_discovery.FALLBACK_QUERIES[label], "Brave fallback / " + label, "pm", count=10)
+                    store.kv_set("discovery_rss_fallback_cursor", str(index + 1))
             for q in config.queries():
                 if done >= max_new:
                     break
-                try:
-                    results = sources.web_search(q["q"],q.get("freshness","pw"))
-                except Exception:
-                    scan_state["errors"] += 1
-                    _log(q["label"]+": search failed; check provider quota")
-                    continue
-                collect(results,q["label"],max_new,True)
+                search(q["q"], q["label"], q.get("freshness", "pw"), fetch_pages=True)
         _match_open_lead_websites(domain_lookup_budget())
         if successful_sources:
             outcome = "partial" if scan_state["errors"] else "completed"
@@ -231,7 +263,9 @@ def scan(max_new=60, _reserved=False):
 
 def _begin_scan():
     scan_state.update(running=True, log=[], new=0, relevant=0, domains_saved=0,
-                      domain_lookups=0, errors=0, started=store.now(), finished="", outcome=None)
+                      domain_lookups=0, domains_review=0, domains_unmatched=0,
+                      rss_empty_feeds=0, rss_fallback_searches=0, errors=0,
+                      started=store.now(), finished="", outcome=None)
 
 
 def scan_in_background():
