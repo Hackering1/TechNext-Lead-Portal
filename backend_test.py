@@ -32,6 +32,30 @@ class Checks(unittest.TestCase):
         a=self.draft(); mailer.approve(a,'alice')
         with patch.dict(os.environ,{'DRY_RUN':'0'}),patch('security.live_blocker',return_value=''),patch('mailer.in_window',return_value=True),patch('mailer._graph_send') as send:
             self.assertEqual(mailer.send_next(),'nothing approved for current mode');send.assert_not_called()
+    def test_manual_live_send_targets_the_selected_approved_draft(self):
+        from app import app
+        client = app.test_client()
+        first = self.draft()
+        selected = self.draft('Another Buyer', 'another.test', 'procurement@another.test')
+        pending = self.draft('Third Buyer', 'third.test', 'procurement@third.test')
+        with (patch.dict(os.environ, {'DRY_RUN': '0', 'EXTERNAL_OUTREACH_ENABLED': '1', 'COMPANY_ADDRESS': '100 Test Road'}),
+              patch('security.live_blocker', return_value=''), patch('mailer.in_window', return_value=True),
+              patch('mailer._graph_send') as transport):
+            body = 'Contact Test Sender at 100 Test Road. Reply unsubscribe to opt out.'
+            for draft_id in (first, selected, pending):
+                store.run('UPDATE drafts SET body=? WHERE id=?', (body, draft_id))
+            for draft_id in (first, selected):
+                self.assertEqual(client.post(f'/api/drafts/{draft_id}/approve').status_code, 200)
+            self.assertIn('mode changed', client.post('/api/send_now').get_json()['result'].lower())
+            self.assertEqual(client.post(f'/api/drafts/{selected}/send').status_code, 400)
+            self.assertIn('mode changed', client.post(f'/api/drafts/{selected}/send', json={'dry_run': True}).get_json()['result'].lower())
+            self.assertIn('no longer approved', client.post(f'/api/drafts/{pending}/send', json={'dry_run': False}).get_json()['result'])
+            transport.assert_not_called()
+            response = client.post(f'/api/drafts/{selected}/send', json={'dry_run': False})
+            self.assertEqual(response.get_json()['result'], 'sent')
+            transport.assert_called_once_with('procurement@another.test', 'Test', body)
+            self.assertEqual(store.one('SELECT status FROM drafts WHERE id=?', (first,))['status'], 'approved')
+
     def test_suppression_after_approval(self):
         a=self.draft(); mailer.approve(a,'alice');store.run('INSERT INTO suppression VALUES(?,?,?)',('acme.test','stop',store.now()))
         self.assertEqual(mailer.send_next(),'failed')

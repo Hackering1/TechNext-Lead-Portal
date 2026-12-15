@@ -348,7 +348,17 @@ def reject(did):
 
 @app.post('/api/send_now')
 @require('admin','approver')
-def send_now(): return jsonify(result=mailer.send_next())
+def send_now():
+    return jsonify(result=mailer.send_next(expected_dry_run=True, actor=actor()))
+
+
+@app.post('/api/drafts/<int:did>/send')
+@require('admin','approver')
+def send_draft(did):
+    data=request.get_json(silent=True)
+    if not isinstance(data, dict) or type(data.get('dry_run')) is not bool:
+        return bad('Confirm the sending mode before sending this draft.')
+    return jsonify(result=mailer.send_next(did, expected_dry_run=data['dry_run'], actor=actor()))
 
 
 @app.post('/api/drafts/<int:did>/resolve')
