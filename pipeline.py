@@ -1,5 +1,6 @@
 """Glue: turns raw text into scored signals, runs scans, finds contacts, creates drafts."""
 import json
+import re
 import threading
 import time
 
@@ -55,7 +56,7 @@ def ingest(text, url="", source="paste", keep_irrelevant=False):
     if len(text) < 15:
         return None
     key = store.make_key(url, text)
-    if store.one("SELECT id FROM signals WHERE key=?", (key,)):
+    if store.signal_exists(url, text, key):
         return None
     a = agent.analyze(text, url)
     sig = dict(a)
@@ -74,7 +75,7 @@ def ingest(text, url="", source="paste", keep_irrelevant=False):
 
 def ingest_paste(text, url=""):
     """Accepts several posts separated by a line of three dashes."""
-    parts = [p for p in text.split("\n---\n") if p.strip()]
+    parts = [part for part in re.split(r"(?m)^[ \t]*---[ \t]*\r?$", text) if part.strip()]
     ids = []
     for part in parts:
         sid = ingest(part, url if len(parts) == 1 else "", "paste", True)
@@ -173,7 +174,7 @@ def scan(max_new=60, _reserved=False):
                 if not res.get("url"):
                     continue
                 key = store.make_key(res["url"], "")
-                if store.one("SELECT id FROM signals WHERE key=?", (key,)):
+                if store.signal_exists(res["url"], "", key):
                     continue
                 text = res["title"] + "\n" + res["snippet"]
                 if fetch_pages and config.flag("FETCH_PAGES",False) and not sources.is_linkedin(res["url"]):
@@ -307,13 +308,28 @@ def find_contact(signal_id):
     return name
 
 
+class DraftConflict(ValueError):
+    pass
+
+
 def make_draft(signal_id):
     row = store.one("SELECT * FROM signals WHERE id=?", (signal_id,))
     if not row:
         raise ValueError("Signal not found")
+    locked_query = "SELECT 1 FROM drafts WHERE signal_id=? AND status IN ('approved','sending','uncertain')"
+    locked_message = "This lead already has an approved or interrupted draft. Resolve it before writing another."
+    if store.one(locked_query, (signal_id,)):
+        raise DraftConflict(locked_message)
     sig = _sig_for_scoring(row)
     subject, body, notes = agent.draft(sig)
     with store.transaction() as c:
+        if c.execute(locked_query, (signal_id,)).fetchone():
+            raise DraftConflict(locked_message)
+        current = c.execute("SELECT * FROM signals WHERE id=?", (signal_id,)).fetchone()
+        draft_inputs = ("company", "domain", "requirement", "roles", "skills", "location",
+                        "signal_type", "contact_email", "contact_name", "contact_title")
+        if not current or any(current[key] != row[key] for key in draft_inputs):
+            raise DraftConflict("The lead changed while the draft was being written. Refresh and try again.")
         existing = c.execute("SELECT id FROM drafts WHERE signal_id=? AND status='pending'",(signal_id,)).fetchone()
         if existing:
             c.execute("UPDATE drafts SET to_email=?, to_name=?, subject=?, body=?, notes=?, created_at=? WHERE id=?",

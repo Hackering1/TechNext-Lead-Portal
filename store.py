@@ -4,6 +4,7 @@ import sqlite3
 import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import config
 
@@ -178,9 +179,33 @@ def run(sql, args=()):
         return c.execute(sql, args).lastrowid
 
 
-def make_key(url, text):
+def _legacy_signal_key(url, text):
     base = (url or "").split("?")[0].rstrip("/").lower() or (text or "")[:300].lower()
     return hashlib.sha1(base.encode("utf-8")).hexdigest()
+
+
+def make_key(url, text):
+    if not url:
+        return _legacy_signal_key("", text)
+    try:
+        parts = urlsplit(url)
+        query = [(name, value) for name, value in parse_qsl(parts.query, keep_blank_values=True)
+                 if not name.lower().startswith("utm_")
+                 and name.lower() not in {"gclid", "fbclid", "msclkid"}]
+        query.sort(key=lambda item: item[0])
+        canonical = urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"),
+                                urlencode(query), parts.fragment))
+    except ValueError:
+        canonical = url
+    return hashlib.sha1(("url:" + canonical).encode("utf-8")).hexdigest()
+
+
+def signal_exists(url, text, key):
+    legacy = _legacy_signal_key(url, text)
+    for row in rows("SELECT key, url FROM signals WHERE key IN (?,?)", (key, legacy)):
+        if row["key"] == key or (row["url"] and make_key(row["url"], "") == key):
+            return True
+    return False
 
 
 def kv_get(k, default=""):
