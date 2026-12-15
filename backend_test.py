@@ -15,7 +15,7 @@ class Checks(unittest.TestCase):
     def setUp(self):
         store.init()
         with store.transaction() as c:
-            for t in ('drafts','signals','suppression','audit','processed_replies','kv'): c.execute('DELETE FROM '+t)
+            for t in ('sales_opportunities','drafts','signals','suppression','audit','processed_replies','kv'): c.execute('DELETE FROM '+t)
     def draft(self,company='Acme Ltd',domain='acme.test',email='a@acme.test'):
         s=store.run("INSERT INTO signals(company,domain,status) VALUES(?,?,'new')",(company,domain))
         return store.run('INSERT INTO drafts(signal_id,to_email,subject,body,created_at) VALUES(?,?,?,?,?)',(s,email,'Test','A legitimate test message with unsubscribe instructions.',store.now()))
@@ -72,6 +72,59 @@ class Checks(unittest.TestCase):
             for day,hour,minute,expected in ((15,9,29,False),(15,9,30,True),(15,17,59,True),(15,18,0,False),(19,12,0,False)):
                 clock.now.return_value = datetime(2026,12,day,hour,minute,tzinfo=mailer.tz())
                 self.assertEqual(mailer.in_window(),expected)
+    def test_sales_pipeline_tracks_followup_and_contract_values_by_currency(self):
+        from app import app
+        client = app.test_client()
+        first = store.run("INSERT INTO signals(company, status) VALUES(?, 'new')", ("Example first buyer",))
+        second = store.run("INSERT INTO signals(company, status) VALUES(?, 'new')", ("Example second buyer",))
+        first_url = f"/api/opportunities/{first}"
+        self.assertEqual(client.get(first_url).get_json()["version"], 0)
+        first_payload = {
+            "version": 0, "stage": "proposal", "owner": "local-test", "next_action": "Confirm scope",
+            "follow_up_on": "2024-01-01", "currency": "INR", "estimate": "125000.50"
+        }
+        response = client.put(first_url, json=first_payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["estimate"], "125000.50")
+        self.assertEqual(client.put(first_url, json=first_payload).status_code, 409)
+        second_payload = {"version": 0, "stage": "qualified", "currency": "KWD", "estimate": "450.125"}
+        self.assertEqual(client.put(f"/api/opportunities/{second}", json=second_payload).status_code, 200)
+        active = client.get("/api/opportunities").get_json()["summary"]
+        self.assertEqual((active["active"], active["followups_due"], active["unassigned"]), (2, 1, 1))
+        self.assertEqual(active["values"], [
+            {"currency": "INR", "pipeline": "125000.50", "won": "0.00"},
+            {"currency": "KWD", "pipeline": "450.125", "won": "0.000"},
+        ])
+        first_payload.update(version=1, stage="won", won_value="115000.75", outcome_note="Contract signed")
+        self.assertEqual(client.put(first_url, json=first_payload).status_code, 200)
+        first_payload.update(version=2)
+        self.assertEqual(client.put(first_url, json=first_payload).get_json()["version"], 2)
+        summary = client.get("/api/opportunities").get_json()["summary"]
+        self.assertEqual((summary["active"], summary["won"], summary["followups_due"]), (1, 1, 0))
+        self.assertEqual(summary["values"][0], {"currency": "INR", "pipeline": "0.00", "won": "115000.75"})
+        self.assertEqual([row["id"] for row in client.get("/api/signals?status=open").get_json()], [second])
+        csv = client.get("/api/export/leads.csv").get_data(as_text=True)
+        self.assertIn("won_contract_value", csv)
+        self.assertIn("115000.75", csv)
+        self.assertEqual(len(store.rows("SELECT id FROM audit WHERE action='sales_update'")), 3)
+
+    def test_sales_closed_opportunity_blocks_pending_outreach(self):
+        from app import app
+        client = app.test_client()
+        draft_id = self.draft(email="buyer@example.org")
+        lead_id = store.one("SELECT signal_id FROM drafts WHERE id=?", (draft_id,))["signal_id"]
+        url = f"/api/opportunities/{lead_id}"
+        self.assertEqual(client.put(url, json={"version": 0, "stage": "invented"}).status_code, 400)
+        self.assertEqual(client.put(url, json={"version": 0, "stage": "qualified", "owner": "unknown"}).status_code, 400)
+        self.assertEqual(client.put(url, json={"version": 0, "stage": "qualified", "estimate": "100"}).status_code, 400)
+        self.assertEqual(client.put(url, json={"version": 0, "stage": "qualified", "follow_up_on": "2026-02-30"}).status_code, 400)
+        self.assertEqual(client.post(f"/api/drafts/{draft_id}/approve").status_code, 200)
+        self.assertEqual(client.put(url, json={"version": 0, "stage": "lost"}).status_code, 200)
+        self.assertEqual(client.post(f"/api/signals/{lead_id}/draft").status_code, 409)
+        with patch("mailer.deliver") as transport:
+            self.assertEqual(client.post("/api/send_now").get_json()["result"], "failed")
+            transport.assert_not_called()
+
     def test_render_rejects_sqlite_and_unsafe_staging(self):
         safe = {'RENDER':'true','RENDER_STAGING':'1','PRODUCTION':'1','DATABASE_ENGINE':'postgresql','DATABASE_URL':'postgresql://example.invalid/db','DRY_RUN':'1','AUTO_SEND':'0','LIVE_SEND_ENABLED':'0','EXTERNAL_OUTREACH_ENABLED':'0','REPLY_SYNC_ENABLED':'0','SCAN_EVERY_HOURS':'0','FETCH_PAGES':'0','HTTPS_ONLY':'1','SECRET_KEY':'x'*64}
         with patch('security.accounts', return_value={'tester':{'role':'admin'}}):
@@ -207,7 +260,7 @@ class DomainDiscoveryChecks(unittest.TestCase):
     def setUp(self):
         store.init()
         with store.transaction() as c:
-            for table in ('drafts','signals','suppression','audit','processed_replies','kv'):
+            for table in ('sales_opportunities','drafts','signals','suppression','audit','processed_replies','kv'):
                 c.execute('DELETE FROM '+table)
 
     def test_website_suggestion(self):

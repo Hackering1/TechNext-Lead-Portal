@@ -16,6 +16,7 @@ import config
 import mailer
 import pipeline
 import rss_discovery
+import sales
 import store
 import security
 import diagnostics
@@ -167,7 +168,9 @@ def list_signals():
     tier, st, q = request.args.get("tier", ""), request.args.get("status", "open"), request.args.get("q", "").lower()
     sql, args = "SELECT * FROM signals WHERE 1=1", []
     if st == "open":
-        sql += " AND status IN ('new','drafted')"
+        sql += """ AND status IN ('new','drafted') AND NOT EXISTS (
+            SELECT 1 FROM sales_opportunities o WHERE o.signal_id=signals.id AND o.stage IN ('won','lost')
+        )"""
     elif st != "all":
         sql += " AND status=?"
         args.append(st)
@@ -182,6 +185,33 @@ def list_signals():
     for s in out:
         s["draft_id"] = drafts.get(s["id"])
     return jsonify(out)
+
+
+@app.get("/api/opportunities")
+@auth
+def list_opportunities():
+    return jsonify(**sales.list_opportunities(), owners=sales.owners(actor()))
+
+
+@app.get("/api/opportunities/<int:lead_id>")
+@auth
+def get_opportunity(lead_id):
+    record = sales.get_opportunity(lead_id)
+    return jsonify(record) if record else bad("Lead not found.", 404)
+
+
+@app.put("/api/opportunities/<int:lead_id>")
+@auth
+def save_opportunity(lead_id):
+    try:
+        sales.save(lead_id, request.get_json(silent=True), actor())
+    except LookupError as error:
+        return bad(str(error), 404)
+    except sales.Conflict as error:
+        return bad(str(error), 409)
+    except ValueError as error:
+        return bad(str(error))
+    return jsonify(sales.get_opportunity(lead_id))
 
 
 @app.post("/api/signals/paste")
@@ -360,8 +390,16 @@ def audit_list(): return jsonify(store.rows('SELECT * FROM audit ORDER BY id DES
 @auth
 def export_leads():
     fields=['id','company','domain','requirement','signal_type','contact_name','contact_title','contact_email','score','tier','url','status']
-    buf=io.StringIO(); writer=csv.DictWriter(buf,fieldnames=fields); writer.writeheader()
-    for row in store.rows('SELECT '+','.join(fields)+' FROM signals ORDER BY score DESC'):
+    sales_fields=['sales_stage','sales_owner','next_action','follow_up_on','currency',
+                  'estimated_deal_value','won_contract_value','closed_on','outcome_note']
+    buf=io.StringIO(); writer=csv.DictWriter(buf,fieldnames=fields+sales_fields); writer.writeheader()
+    for row in store.rows('SELECT '+','.join('s.'+field for field in fields)+"""
+        , o.stage AS sales_stage, o.owner AS sales_owner, o.next_action, o.follow_up_on,
+          o.currency, o.estimate_minor, o.won_minor, o.closed_on, o.outcome_note
+        FROM signals s LEFT JOIN sales_opportunities o ON o.signal_id=s.id ORDER BY s.score DESC
+    """):
+        row['estimated_deal_value'] = sales.amount_text(row.pop('estimate_minor'), row['currency'])
+        row['won_contract_value'] = sales.amount_text(row.pop('won_minor'), row['currency'])
         writer.writerow({k:("'"+v if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@','\t','\r')) else v) for k,v in row.items()})
     return Response(buf.getvalue(),mimetype='text/csv',headers={'Content-Disposition':'attachment; filename=technext_leads.csv'})
 

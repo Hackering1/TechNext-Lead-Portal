@@ -30,6 +30,20 @@ CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
  draft_id INTEGER, detail TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS processed_replies(id TEXT PRIMARY KEY, processed_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sales_opportunities(
+  signal_id INTEGER PRIMARY KEY REFERENCES signals(id),
+  stage TEXT NOT NULL,
+  owner TEXT NOT NULL DEFAULT '',
+  next_action TEXT NOT NULL DEFAULT '',
+  follow_up_on TEXT,
+  currency TEXT NOT NULL DEFAULT '',
+  estimate_minor BIGINT,
+  won_minor BIGINT,
+  outcome_note TEXT NOT NULL DEFAULT '',
+  closed_on TEXT,
+  updated_at TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
+);
 """
 
 
@@ -136,7 +150,7 @@ def _lock(c):
         c.execute('BEGIN IMMEDIATE')
 
 
-def _init_pg(c):
+def init_pg_schema(c):
     for statement in PG_SCHEMA.split(';'):
         if statement.strip():
             c.execute(statement)
@@ -154,7 +168,7 @@ def _finish_init(c):
 def init():
     if engine() == 'postgresql':
         with transaction() as c:
-            _init_pg(c)
+            init_pg_schema(c)
         return
     with conn() as c:
         c.executescript(SCHEMA)

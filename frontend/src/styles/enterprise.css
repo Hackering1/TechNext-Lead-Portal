@@ -143,6 +143,21 @@ progress::-webkit-progress-bar{background:var(--subtle);border-radius:99px}progr
   display: block;
   font-size: 11px;
 }
+.sales-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.sales-metrics > div {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--subtle);
+}
+.sales-metrics strong, .sales-metrics span { display: block; }
+.sales-metrics strong { font-size: 23px; }
+.sales-metrics span { color: var(--muted); font-size: 12px; }
+.sales-values, .sales-form-actions { margin-top: 12px; }
 @media (max-width: 767px) {
   .mobile-nav {
     grid-template-columns: none;
