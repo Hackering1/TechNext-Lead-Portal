@@ -143,7 +143,7 @@ def scan(max_new=60, _reserved=False):
                 if fetch_pages and config.flag("FETCH_PAGES",False) and not sources.is_linkedin(res["url"]):
                     page = sources.fetch_page(res["url"])
                     if page:
-                        text += "\\n" + page
+                        text += "\n" + page
                 sid = ingest(text,res["url"],label)
                 if not sid:
                     continue
