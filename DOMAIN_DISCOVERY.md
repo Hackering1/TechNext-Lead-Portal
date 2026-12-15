@@ -10,6 +10,10 @@ The portal distinguishes missing URLs, invalid URLs and saved URLs without
 showing the feed token. RSS_MAX_ITEMS_PER_FEED is capped at 20. Both sources
 share the existing 60-new-result limit. Website lookups are capped at 5 per
 scan by default (hard cap 10); DOMAIN_AUTO_DISCOVERY=0 disables them.
+Scan logs show how many Atom entries Google published, how many could be
+read, and how many were new. With Brave configured, a scan searches up to
+three topics whose feeds published no entries, rotating across those topics
+on later runs. These results are recorded as Brave fallback results.
 RSS_SCAN_INTERVAL_HOURS does not activate scheduling; staging keeps
 SCAN_EVERY_HOURS=0. A separate reliable scheduled worker is still required.
 
@@ -17,8 +21,10 @@ Each Discovery run uses the bounded automatic lookup budget for eligible open
 leads with an organization and no saved domain, contact or draft, including
 leads already in the database. A saved cursor rotates eligible leads through
 the budget. The portal saves only a unique high-confidence match supported by
-a matching title and hostname and HTTPS homepage evidence. Unmatched or
-ambiguous leads remain available for review.
+a matching hostname and public search evidence, or an exact organization
+listed in a verified public directory. The scan logs saved, unmatched,
+and ambiguous lookups. See the official directory URLs in
+`domain_discovery.py` for the verified organization records.
 
 Lead Intelligence shows the original publisher and links to the notice when
 a source URL was saved. The opportunity drawer shows the requirement, roles,

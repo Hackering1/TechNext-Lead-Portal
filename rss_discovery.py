@@ -19,6 +19,18 @@ FEEDS = (
     ('Data analytics', 'RSS_DATA_ANALYTICS'),
     ('Technology partnerships', 'RSS_TECHNOLOGY_PARTNERSHIPS'),
 )
+FALLBACK_QUERIES = {
+    'Vendor empanelment': '("vendor empanelment" OR "empanelment of agencies") ("IT services" OR manpower OR analytics)',
+    'Staffing partnerships': '("staffing partner" OR "staffing vendor") ("data engineering" OR "IT staffing" OR cloud)',
+    'Vendor onboarding': '("vendor onboarding" OR "vendor registration") ("IT staffing" OR "IT services") (tender OR procurement OR partner)',
+    'Recruitment vendors': '("recruitment vendor" OR "recruitment agency") (empanelment OR tender OR partnership) (IT OR technology)',
+    'LinkedIn opportunities': 'site:linkedin.com/posts ("staffing partner" OR empanelment OR "C2C") ("data engineer" OR "Power BI" OR cloud)',
+    'Data engineering': '("data engineering" OR "data platform") (tender OR RFP OR "staffing vendor" OR procurement)',
+    'Power BI': '"Power BI" (tender OR RFP OR "staffing partner" OR implementation)',
+    'IT manpower tenders': '("IT manpower" OR "technical manpower") (tender OR RFP OR empanelment)',
+    'Data analytics': '("data analytics" OR "business intelligence") (tender OR RFP OR procurement)',
+    'Technology partnerships': '("technology partner" OR "implementation partner") (analytics OR cloud OR data) (tender OR RFP OR empanelment)',
+}
 ATOM = '{http://www.w3.org/2005/Atom}'
 MAX_BYTES = 512 * 1024
 
@@ -67,7 +79,7 @@ def _link(url):
         return ''
 
 
-def parse(data, limit=20):
+def parse(data, limit=20, *, stats=None):
     if len(data) > MAX_BYTES:
         raise ValueError('Feed exceeds size limit')
     # Only UTF-8 accepted; reject DTD/entity declarations before parsing.
@@ -77,8 +89,11 @@ def parse(data, limit=20):
     root = ET.fromstring(text)
     if root.tag != ATOM + 'feed':
         raise ValueError('Expected Google Alerts Atom feed')
+    entries = root.findall(ATOM + 'entry')
+    if stats is not None:
+        stats['entries'] = len(entries)
     out, seen = [], set()
-    for entry in root.findall(ATOM + 'entry'):
+    for entry in entries:
         alternate_links = (_link(link.get('href', '')) for link in entry.findall(ATOM + 'link')
                            if link.get('rel', 'alternate') == 'alternate')
         url = next(filter(None, alternate_links), '')
@@ -93,7 +108,7 @@ def parse(data, limit=20):
     return out
 
 
-def fetch(url):
+def fetch(url, *, stats=None):
     if not valid_feed(url):
         raise ValueError('Invalid Google Alerts feed configuration')
     with requests.get(url, timeout=(5, 12), stream=True, allow_redirects=False,
@@ -106,4 +121,4 @@ def fetch(url):
             if size > MAX_BYTES:
                 raise ValueError('Feed exceeds size limit')
             chunks.append(chunk)
-    return parse(b''.join(chunks), config.num('RSS_MAX_ITEMS_PER_FEED',20))
+    return parse(b''.join(chunks), config.num('RSS_MAX_ITEMS_PER_FEED', 20), stats=stats)
