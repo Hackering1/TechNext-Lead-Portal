@@ -26,7 +26,7 @@ def poll():
         with store.transaction() as c:
             if c.execute('SELECT 1 FROM processed_replies WHERE id=?',(mid,)).fetchone(): continue
             if STOP.fullmatch(first) or STOP.fullmatch(subject):
-                c.execute('INSERT OR IGNORE INTO suppression(value,reason,added_at) VALUES(?,?,?)',(email,'explicit mailbox opt-out',store.now()))
+                c.execute('INSERT INTO suppression(value,reason,added_at) VALUES(?,?,?) ON CONFLICT(value) DO NOTHING',(email,'explicit mailbox opt-out',store.now()))
                 store.audit(c,'reply-worker','suppress',detail=email); count+=1
             c.execute('INSERT INTO processed_replies(id,processed_at) VALUES(?,?)',(mid,store.now()))
     return {'checked':checked,'suppressed':count,'note':'Latest 50 inbox messages only; manually review ambiguous replies and older mail.'}

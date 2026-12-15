@@ -37,3 +37,7 @@ backups/
 # Operating system
 .DS_Store
 Thumbs.db
+
+# Additional database artifacts
+*.sqlite-*
+*.sqlite3-*

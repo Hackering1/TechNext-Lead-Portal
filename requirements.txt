@@ -3,3 +3,5 @@ requests>=2.31
 
 waitress>=3.0
 tzdata>=2025.2
+
+psycopg[binary]>=3.2,<4

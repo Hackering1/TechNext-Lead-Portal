@@ -327,7 +327,7 @@ def sup_add():
     if not (mailer.EMAIL_OK.fullmatch(val) or ("@" not in val and mailer.domain(val)==val and "." in val)):
         return bad("Enter an email address or a domain.")
     with store.transaction() as c:
-        c.execute("INSERT OR REPLACE INTO suppression(value,reason,added_at) VALUES(?,?,?)", (val, data.get("reason", "manual"), store.now()))
+        c.execute("INSERT INTO suppression(value,reason,added_at) VALUES(?,?,?) ON CONFLICT(value) DO UPDATE SET reason=excluded.reason, added_at=excluded.added_at", (val, data.get("reason", "manual"), store.now()))
         store.audit(c,actor(),"suppress",detail=val)
     return jsonify(ok=True)
 

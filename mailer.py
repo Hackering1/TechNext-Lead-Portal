@@ -16,7 +16,24 @@ def tz(): return ZoneInfo('Asia/Kolkata')
 def mode(): return int(config.flag('DRY_RUN', True))
 def cap(): return max(0, min(30, config.num('DAILY_CAP',30)))
 def cooldown_days(): return max(30, config.num('COOLDOWN_DAYS',30))
-def window(): return '09:30-18:00'
+LIVE_WINDOW = '09:30-18:00'
+
+
+def _test_window():
+    """Validate a same-day HH:MM-HH:MM test window; fail closed if invalid."""
+    value = config.get('SEND_WINDOW', LIVE_WINDOW).strip()
+    if not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]', value):
+        return None
+    start, end = value.split('-')
+    return (start, end) if start < end else None
+
+
+def window():
+    """Report the effective server window, not an inactive configuration value."""
+    if mode() and config.flag('TEST_OVERRIDE'):
+        bounds = _test_window()
+        return '-'.join(bounds) if bounds else 'Invalid test window'
+    return LIVE_WINDOW
 
 
 def domain(value):
@@ -113,9 +130,12 @@ def in_window():
     n=datetime.now(tz())
     # Test-only overrides are used by offline regression tests; live cannot loosen policy.
     if mode() and config.flag('TEST_OVERRIDE'):
-        a,b=config.get('SEND_WINDOW','09:30-18:00').split('-')
+        bounds = _test_window()
+        if bounds is None: return False
+        a,b = bounds
         return (n.weekday()<5 or config.flag('SEND_WEEKENDS')) and a<=n.strftime('%H:%M')<=b
-    return n.weekday()<5 and '09:30'<=n.strftime('%H:%M')<'18:00'
+    a,b = LIVE_WINDOW.split('-')
+    return n.weekday()<5 and a<=n.strftime('%H:%M')<b
 
 
 def _can_send(c,m):

@@ -3,7 +3,7 @@ import os
 import tempfile
 
 tmp = tempfile.mkdtemp()
-os.environ.update(DB_PATH=os.path.join(tmp, "t.db"), DRY_RUN="1", TEST_OVERRIDE="1", SEND_WINDOW="00:00-23:59", SEND_WEEKENDS="1",
+os.environ.update(DATABASE_ENGINE="sqlite", DB_PATH=os.path.join(tmp, "t.db"), DRY_RUN="1", TEST_OVERRIDE="1", SEND_WINDOW="00:00-23:59", SEND_WEEKENDS="1",
                   SEND_GAP_SECONDS="0", SENDER_NAME="Test Sender", PORTAL_PASSWORD="", COOLDOWN_DAYS="30",
                   ACCOUNTS_FILE=os.path.join(tmp,"accounts.json"), PRODUCTION="0", HTTPS_ONLY="0",
                   AUTO_SEND="0", REPLY_SYNC_ENABLED="0", DAILY_CAP="30")

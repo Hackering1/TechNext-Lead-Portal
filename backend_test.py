@@ -6,7 +6,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 TMP=tempfile.TemporaryDirectory()
-os.environ.update(DB_PATH=str(Path(TMP.name)/'test.db'),DRY_RUN='1',TEST_OVERRIDE='1',SEND_WINDOW='00:00-23:59',SEND_WEEKENDS='1',SEND_GAP_SECONDS='0',SENDER_NAME='Test Sender',ACCOUNTS_FILE=str(Path(TMP.name)/'accounts.json'),PORTAL_PASSWORD='',PRODUCTION='0',AUTO_SEND='0',REPLY_SYNC_ENABLED='0')
+os.environ.update(DATABASE_ENGINE="sqlite", DB_PATH=str(Path(TMP.name)/'test.db'),DRY_RUN='1',TEST_OVERRIDE='1',SEND_WINDOW='00:00-23:59',SEND_WEEKENDS='1',SEND_GAP_SECONDS='0',SENDER_NAME='Test Sender',ACCOUNTS_FILE=str(Path(TMP.name)/'accounts.json'),PORTAL_PASSWORD='',PRODUCTION='0',AUTO_SEND='0',REPLY_SYNC_ENABLED='0')
 for key in ('BRAVE_API_KEY','APOLLO_API_KEY','OPENAI_API_KEY','MS_CLIENT_SECRET'): os.environ[key]=''
 import store, mailer, security, pipeline, sources, diagnostics, replies
 
@@ -46,6 +46,31 @@ class Checks(unittest.TestCase):
     def test_cap_and_live_gate(self):
         with patch.dict(os.environ,{'DAILY_CAP':'500','DRY_RUN':'0','LIVE_SEND_ENABLED':'0'}):
             self.assertEqual(mailer.cap(),30); self.assertTrue(security.live_blocker())
+    def test_effective_test_window_and_simulated_send(self):
+        # Tuesday at 18:25 IST, outside the normal business window.
+        with patch('mailer.datetime', wraps=datetime) as clock:
+            clock.now.side_effect = lambda tz=None: datetime(2026,12,15,12,55,tzinfo=timezone.utc).astimezone(tz)
+            with patch.dict(os.environ, {'DRY_RUN':'1','TEST_OVERRIDE':'1','SEND_WINDOW':'00:00-23:59'}):
+                self.assertEqual(mailer.window(), '00:00-23:59')
+                self.assertTrue(mailer.in_window())
+                a=self.draft(); self.assertEqual(mailer.approve(a,'alice')[1],200)
+                with patch('mailer._graph_send') as send:
+                    self.assertEqual(mailer.send_next(),'sent'); send.assert_not_called()
+            with patch.dict(os.environ, {'DRY_RUN':'1','TEST_OVERRIDE':'0','SEND_WINDOW':'00:00-23:59'}):
+                self.assertEqual(mailer.window(),'09:30-18:00'); self.assertFalse(mailer.in_window())
+            with patch.dict(os.environ, {'DRY_RUN':'0','TEST_OVERRIDE':'1','SEND_WINDOW':'00:00-23:59','SEND_WEEKENDS':'1'}):
+                self.assertEqual(mailer.window(),'09:30-18:00'); self.assertFalse(mailer.in_window())
+    def test_invalid_test_window_fails_closed(self):
+        for value in ('bad','25:00-26:00','18:00-09:30','09:30-09:30','00:00-23:60',''):
+            with self.subTest(value=value), patch.dict(os.environ, {'DRY_RUN':'1','TEST_OVERRIDE':'1','SEND_WINDOW':value}):
+                self.assertEqual(mailer.window(),'Invalid test window')
+                self.assertFalse(mailer.in_window())
+                self.assertEqual(mailer.can_send_now(),(False,'outside the sending window'))
+    def test_live_window_weekday_boundaries(self):
+        with patch.dict(os.environ, {'DRY_RUN':'0','TEST_OVERRIDE':'1','SEND_WINDOW':'00:00-23:59','SEND_WEEKENDS':'1'}), patch('mailer.datetime', wraps=datetime) as clock:
+            for day,hour,minute,expected in ((15,9,29,False),(15,9,30,True),(15,17,59,True),(15,18,0,False),(19,12,0,False)):
+                clock.now.return_value = datetime(2026,12,day,hour,minute,tzinfo=mailer.tz())
+                self.assertEqual(mailer.in_window(),expected)
     def test_password_hash(self):
         h=security.hash_password('long secure test pass');self.assertTrue(security.verify('long secure test pass',h));self.assertFalse(security.verify('wrong',h))
     def test_public_page_blocks(self):

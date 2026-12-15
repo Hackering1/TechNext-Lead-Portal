@@ -1,0 +1,47 @@
+TechNext Lead Portal - optional Neon PostgreSQL integration (pre-production)
+
+Do not merge into main or deploy until testing succeeds. Stop all portal
+processes before backing up or migrating. Preserve .env, accounts.json,
+portal.db, profile.json, and the backups folder. Do not commit credentials.
+
+1. Back up the existing SQLite database using sqlite3.Connection.backup().
+   Verify PRAGMA integrity_check returns ok. Keep the original database.
+2. Rotate any previously exposed API credentials and the session secret.
+3. In the existing virtual environment:
+   python -m pip install -r requirements.txt
+   python -m pip check
+   python -m unittest -v backend_test openai_test postgres_adapter_test
+   python selftest.py
+   These tests use isolated SQLite files or mocks, not the cloud database.
+4. Create a dedicated empty database in your Neon project. Copy its direct
+   TLS connection string into the private local .env only:
+   DATABASE_ENGINE=postgresql
+   DATABASE_URL=<your private connection string>
+   Keep DRY_RUN=1, AUTO_SEND=0, LIVE_SEND_ENABLED=0,
+   EXTERNAL_OUTREACH_ENABLED=0, REPLY_SYNC_ENABLED=0, SCAN_EVERY_HOURS=0.
+   Use a fresh SECRET_KEY of at least 32 characters. Keep PRODUCTION=0 locally.
+5. With the application stopped, preview the backup:
+   python migrate_sqlite_to_postgres.py --source backups/portal-before-neon.db
+   Review the record counts and remove or isolate any synthetic records before
+   authorizing transfer of company data. Only use a company-approved target.
+   To apply to the empty database:
+   python migrate_sqlite_to_postgres.py --source backups/portal-before-neon.db --apply
+   The script refuses nonempty targets, excludes the old session secret,
+   compares records, and rolls back on failure. Do not start the portal
+   against the empty cloud database before migration.
+6. python check_postgres.py
+   This initializes the verified target schema and tests writes with rollback.
+7. cd frontend
+   npm ci
+   npm test
+   npm run build:install
+   cd ..
+   python app.py
+   Verify dashboard, leads, approvals, history and audit logs in TEST MODE.
+8. Rollback: stop the application and set DATABASE_ENGINE=sqlite. The original
+   SQLite database remains unchanged by the migration. Do not assume cloud
+   changes made after migration have been synchronized to SQLite.
+
+Render deployment remains a separate task: persistent named accounts, secure
+session configuration, production HTTPS settings, database backups, worker
+lifecycle and live email verification must be addressed first.

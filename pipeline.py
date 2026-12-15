@@ -58,12 +58,12 @@ def ingest(text, url="", source="paste", keep_irrelevant=False):
     sid = store.run(
         """INSERT INTO signals(key,source,url,raw_text,found_at,status,signal_type,company,domain,requirement,
            roles,skills,location,contact_name,contact_title,contact_email,deadline,urgency,confidence,
-           score,tier,breakdown,analysis_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+           score,tier,breakdown,analysis_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO NOTHING""",
         (key, source, url, text[:8000], store.now(), status, a["signal_type"], a["company"], a["domain"],
          a["requirement"], json.dumps(a["roles"]), json.dumps(a["skills"]), a["location"], a["contact_name"],
          a["contact_title"], a["contact_email"], a["deadline"], a["urgency"], a["confidence"], total, tier,
          json.dumps(bd), a["analysis_mode"]))
-    return sid
+    return sid or None
 
 
 def ingest_paste(text, url=""):
