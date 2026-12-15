@@ -6,11 +6,13 @@ import time
 import agent
 import config
 import domain_discovery
+import rss_discovery
 import sources
 import store
 
 scan_state = {"running": False, "log": [], "new": 0, "relevant": 0, "started": "", "finished": ""}
 _scan_lock = threading.Lock()
+_domain_lock = threading.Lock()
 
 
 def _loads(v):
@@ -83,51 +85,128 @@ def _log(msg):
     scan_state["log"] = scan_state["log"][-40:]
 
 
-def scan(max_new=60):
-    """Runs every query in queries.json through the search API and analyses unseen results."""
-    if not _scan_lock.acquire(blocking=False):
+def discover_domain(signal_id, actor="operator"):
+    """Save a unique high match only for an unchanged, open lead without contacts/drafts."""
+    row = store.one("SELECT * FROM signals WHERE id=?", (signal_id,))
+    if not row:
+        raise LookupError("Signal not found")
+    if (row["domain"] or "").strip():
+        return {"status":"existing","domain":row["domain"],"candidates":[]}
+    if not config.get("BRAVE_API_KEY"):
+        raise ValueError("Configure Brave Search first.")
+    if not _domain_lock.acquire(blocking=False):
+        raise ValueError("Another website lookup is running. Retry after it finishes.")
+    try:
+        try:
+            candidates = domain_discovery.lookup(row["company"])
+        except Exception:
+            raise ValueError("Website search failed. Check Brave Search quota and diagnostics.") from None
+    finally:
+        _domain_lock.release()
+    domain = domain_discovery.unique_high(candidates)
+    if domain:
+        with store.transaction() as c:
+            # No identity overwrite and no alteration of contacts or existing drafts.
+            current = c.execute("SELECT * FROM signals WHERE id=?", (signal_id,)).fetchone()
+            if (current and current["company"] == row["company"] and current["status"] == "new"
+                    and not any((current[k] or "").strip() for k in ("domain","contact_email","contact_name","contact_title"))
+                    and not c.execute("SELECT 1 FROM drafts WHERE signal_id=?", (signal_id,)).fetchone()):
+                c.execute("UPDATE signals SET domain=? WHERE id=?", (domain,signal_id))
+                store.audit(c,actor,"domain_high_match",detail=f"Lead #{signal_id}: {domain}; heuristic website match")
+                return {"status":"saved","domain":domain,"candidates":candidates}
+    return {"status":"review" if candidates else "none","domain":"","candidates":candidates}
+
+
+def scan(max_new=60, _reserved=False):
+    """Hybrid scan with bounded new items and optional website discovery."""
+    if not _reserved and not _scan_lock.acquire(blocking=False):
         return
-    scan_state.update(running=True, log=[], new=0, relevant=0, started=store.now(), finished="")
+    scan_state.update(running=True, log=[], new=0, relevant=0, domains_saved=0,
+                      domain_lookups=0, errors=0, started=store.now(), finished="")
     try:
         done = 0
-        for q in config.queries():
-            if done >= max_new:
-                break
-            try:
-                results = sources.web_search(q["q"], q.get("freshness", "pw"))
-            except Exception as e:
-                _log(f"{q['label']}: search failed ({str(e)[:120]})")
-                continue
+        max_new = max(1, min(60, max_new))
+        domain_budget = min(10,max(0,config.num("DOMAIN_LOOKUPS_PER_SCAN",5))) if config.flag("DOMAIN_AUTO_DISCOVERY",True) and config.get("BRAVE_API_KEY") else 0
+
+        def collect(results, label, ceiling, fetch_pages=False):
+            nonlocal done, domain_budget
             fresh = 0
             for res in results:
-                if done >= max_new:
+                if done >= ceiling:
                     break
+                if not res.get("url"):
+                    continue
                 key = store.make_key(res["url"], "")
                 if store.one("SELECT id FROM signals WHERE key=?", (key,)):
                     continue
-                text = f"{res['title']}\n{res['snippet']}"
-                if config.flag("FETCH_PAGES", False) and not sources.is_linkedin(res["url"]):
+                text = res["title"] + "\n" + res["snippet"]
+                if fetch_pages and config.flag("FETCH_PAGES",False) and not sources.is_linkedin(res["url"]):
                     page = sources.fetch_page(res["url"])
                     if page:
-                        text += "\n" + page
-                sid = ingest(text, res["url"], q["label"])
-                if sid:
-                    done += 1
-                    fresh += 1
-                    scan_state["new"] += 1
-                    row = store.one("SELECT status FROM signals WHERE id=?", (sid,))
-                    if row["status"] == "new":
-                        scan_state["relevant"] += 1
-            _log(f"{q['label']}: {len(results)} results, {fresh} new")
+                        text += "\\n" + page
+                sid = ingest(text,res["url"],label)
+                if not sid:
+                    continue
+                done += 1
+                fresh += 1
+                scan_state["new"] += 1
+                row = store.one("SELECT * FROM signals WHERE id=?",(sid,))
+                if row["status"] == "new":
+                    scan_state["relevant"] += 1
+                    if domain_budget and not row["domain"] and row["company"] and not row["contact_email"]:
+                        domain_budget -= 1
+                        scan_state["domain_lookups"] += 1
+                        try:
+                            result = discover_domain(sid,"discovery")
+                            if result["status"] == "saved":
+                                scan_state["domains_saved"] += 1
+                        except (ValueError,LookupError):
+                            _log("Website lookup unavailable for a new lead; manual review possible.")
+            _log(f"{label}: {len(results)} results, {fresh} new")
+
+        # Reserve part of the global budget for Brave when both sources are enabled.
+        rss_limit = max_new//2 if config.get("BRAVE_API_KEY") else max_new
+        for label, url in rss_discovery.configured():
+            if done >= rss_limit:
+                break
+            try:
+                results = rss_discovery.fetch(url)
+            except Exception:
+                scan_state["errors"] += 1
+                _log("Google Alerts / "+label+": feed unavailable or invalid")
+                continue
+            collect(results,"Google Alerts / "+label,rss_limit)
+        if config.get("BRAVE_API_KEY"):
+            for q in config.queries():
+                if done >= max_new:
+                    break
+                try:
+                    results = sources.web_search(q["q"],q.get("freshness","pw"))
+                except Exception:
+                    scan_state["errors"] += 1
+                    _log(q["label"]+": search failed; check provider quota")
+                    continue
+                collect(results,q["label"],max_new,True)
+    except Exception:
+        scan_state["errors"] += 1
+        _log("Scan interrupted; see configuration and try again.")
     finally:
         scan_state.update(running=False, finished=store.now())
         _scan_lock.release()
 
 
 def scan_in_background():
-    if scan_state["running"]:
+    # Reserve before starting the thread to avoid accepting two rapid clicks.
+    if not _scan_lock.acquire(blocking=False):
         return False
-    threading.Thread(target=scan, daemon=True).start()
+    scan_state.update(running=True, log=[], new=0, relevant=0, domains_saved=0,
+                      domain_lookups=0, errors=0, started=store.now(), finished="")
+    try:
+        threading.Thread(target=scan,kwargs={"_reserved":True},daemon=True).start()
+    except Exception:
+        scan_state["running"] = False
+        _scan_lock.release()
+        raise
     return True
 
 
@@ -161,14 +240,30 @@ def find_contact(signal_id):
         raise ValueError("Possible domains (unverified): " + ", ".join(candidates) + ". Verify the official website, enter its domain, save and retry.")
     people = sources.apollo_find_people(row["domain"], config.profile()["target_titles"], 3)
     if not people:
-        raise ValueError("Apollo found no contacts for the configured titles at this domain. Check the official notice for its designated business contact.")
-    p = people[0]
+        # One additional role-filtered search, never a broad personal-contact harvest.
+        people = sources.apollo_find_people(row["domain"], ["procurement manager","vendor manager","purchasing manager","contracts manager","talent acquisition manager"],3)
+    p = next((person for person in people if person.get("id")), None)
+    if not p:
+        raise ValueError("Apollo found no suitable business contact. Check the original notice for its designated procurement contact.")
     got = sources.apollo_enrich(person_id=p["id"], first_name=p["first_name"], domain=row["domain"])
     if not got.get("email"):
         raise ValueError(f"Apollo found {p['first_name']} ({p['title']}) but has no email for them.")
     name = f"{got['first_name'] or p['first_name']} {got['last_name'] or p['last_name']}".strip()
-    store.run("UPDATE signals SET contact_name=?, contact_title=?, contact_email=? WHERE id=?",
-              (name, got["title"] or p["title"], got["email"].lower(), signal_id))
+    email = got["email"].strip().lower()
+    if not agent.EMAIL_RE.fullmatch(email):
+        raise ValueError("Apollo did not return a usable business email.")
+    email_domain = email.rsplit("@",1)[1]
+    company_domain = row["domain"].strip().lower()
+    if not (email_domain == company_domain or email_domain.endswith("."+company_domain)):
+        raise ValueError("Apollo returned a different email domain. Verify the contact manually.")
+    with store.transaction() as c:
+        current = c.execute("SELECT * FROM signals WHERE id=?", (signal_id,)).fetchone()
+        if not current or any(current[k]!=row[k] for k in ("company","domain","contact_email","contact_name","contact_title")):
+            raise ValueError("Lead changed during lookup. Reload and retry.")
+        if c.execute("SELECT 1 FROM drafts WHERE signal_id=? AND status IN ('approved','sending','uncertain')",(signal_id,)).fetchone():
+            raise ValueError("Cancel queued approval before changing contact details.")
+        c.execute("UPDATE signals SET contact_name=?, contact_title=?, contact_email=? WHERE id=?",
+                  (name, got["title"] or p["title"], email, signal_id))
     rescore(signal_id)
     return name
 

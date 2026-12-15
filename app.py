@@ -14,6 +14,7 @@ from flask import Flask, jsonify, request, send_from_directory, session, Respons
 import config
 import mailer
 import pipeline
+import rss_discovery
 import store
 import security
 import diagnostics
@@ -153,7 +154,8 @@ def status():
         cooldown_days=mailer.cooldown_days(),
         role=role(), user=actor(), live_blocker=security.live_blocker(),
         integration_checks=diagnostics.status(),
-        scan=pipeline.scan_state,
+        scan=pipeline.scan_state, rss=rss_discovery.status(),
+        domain_auto=config.flag('DOMAIN_AUTO_DISCOVERY',True),
     )
 
 
@@ -194,8 +196,8 @@ def paste():
 @app.post("/api/scan")
 @auth
 def start_scan():
-    if not config.get("BRAVE_API_KEY"):
-        return bad("Add BRAVE_API_KEY to .env to scan the web.")
+    if not config.get("BRAVE_API_KEY") and not rss_discovery.configured():
+        return bad("Configure Brave Search or Google Alerts feeds first.")
     return jsonify(started=pipeline.scan_in_background())
 
 
@@ -214,6 +216,19 @@ def patch_signal(sid):
         c.execute(f"UPDATE signals SET {', '.join(k + '=?' for k in data)} WHERE id=?",(*data.values(),sid))
     pipeline.rescore(sid)
     return jsonify(ok=True)
+
+
+@app.post("/api/signals/<int:sid>/discover_domain")
+@require("operator","approver","admin")
+def discover_domain(sid):
+    try:
+        return jsonify(pipeline.discover_domain(sid,actor()))
+    except LookupError:
+        return bad("Signal not found",404)
+    except ValueError as e:
+        return bad(str(e)[:200])
+    except Exception:
+        return bad("Website lookup unavailable.",502)
 
 
 @app.post("/api/signals/<int:sid>/find_contact")

@@ -39,28 +39,54 @@ def _host(url):
         return ''
 
 
-def suggest(company):
+def lookup(company):
+    """Return evidence-ranked candidates. Strong matches are heuristic, not ownership proof."""
     raw = ' '.join(_words(company))
     words = [w for w in _words(company) if w not in _STOP]
     if raw in _UNKNOWN or not words or not 3 <= len(raw) <= 180:
         return []
     acronym = ''.join(w[0] for w in words) if len(words) >= 3 else ''
-    results = sources.web_search('"' + raw + '" official website', freshness=None, count=10)
+    # For names like CSIR CCMB, the last distinctive acronym identifies the unit.
+    short_units = len(words) > 1 and all(2 <= len(w) <= 7 for w in words)
+    results = sources.web_search(raw + ' official website', freshness=None, count=10)
     ranked = {}
     for result in results[:10]:
         host = _host(result.get('url'))
         if not host:
             continue
-        title = set(_words(result.get('title')))
-        snippet = set(_words(result.get('snippet')))
+        title_text = str(result.get('title') or '')[:240]
+        snippet_text = str(result.get('snippet') or '')[:500]
+        title = set(_words(title_text))
+        snippet = set(_words(snippet_text))
         stem = ''.join(_words(host.split('.')[0]))
         title_match = all(w in title for w in words)
         full_evidence = all(w in title | snippet for w in words)
-        host_match = stem == ''.join(words) or bool(acronym and stem == acronym) or (len(stem) >= 4 and stem in words)
-        # Acronym-style official sites can have a short title and the full name in their snippet.
-        acronym_evidence = len(words) >= 3 and len(stem) >= 4 and stem.upper() in re.findall(r'\b[A-Z]{4,12}\b', str(result.get('title') or '')) and full_evidence
-        if not ((title_match and host_match) or acronym_evidence):
+        compact = ''.join(words)
+        exact_host = stem == compact or bool(acronym and stem == acronym)
+        unit_host = short_units and stem == words[-1] and len(stem) >= 4
+        # A parent acronym (e.g. CSIR) must not be assigned to a named unit (CCMB).
+        if short_units and stem in words[:-1] and stem != words[-1]:
             continue
-        rank = 3 if host_match and title_match else 2
-        ranked[host] = max(rank, ranked.get(host, 0))
-    return sorted(ranked, key=lambda h: (-ranked[h], h))[:3]
+        acronym_evidence = len(words) >= 3 and len(stem) >= 4 and stem.upper() in re.findall(r'\b[A-Z]{4,12}\b', title_text) and full_evidence
+        if not ((title_match and (exact_host or unit_host)) or acronym_evidence):
+            continue
+        p = urlsplit(result['url'])
+        strong = bool(p.scheme == 'https' and title_match and (exact_host or unit_host)
+                      and len(stem) >= 4 and p.path in ('', '/'))
+        candidate = {'domain': host, 'title': title_text, 'snippet': snippet_text,
+                     'url': p.scheme + '://' + host + (p.path or '/'),
+                     'confidence': 'high' if strong else 'review'}
+        score = 2 if strong else 1
+        if host not in ranked or score > ranked[host][0]:
+            ranked[host] = (score, candidate)
+    return [item[1] for item in sorted(ranked.values(), key=lambda item: (-item[0], item[1]['domain']))[:3]]
+
+
+def suggest(company):
+    """Compatibility with the old contact lookup response."""
+    return [c['domain'] for c in lookup(company)]
+
+
+def unique_high(candidates):
+    """Only a single strong candidate is eligible for automatic saving."""
+    return candidates[0]['domain'] if len(candidates) == 1 and candidates[0]['confidence'] == 'high' else ''

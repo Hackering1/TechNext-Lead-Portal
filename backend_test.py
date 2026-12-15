@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 TMP=tempfile.TemporaryDirectory()
 os.environ.update(DATABASE_ENGINE="sqlite", DB_PATH=str(Path(TMP.name)/'test.db'),DRY_RUN='1',TEST_OVERRIDE='1',SEND_WINDOW='00:00-23:59',SEND_WEEKENDS='1',SEND_GAP_SECONDS='0',SENDER_NAME='Test Sender',ACCOUNTS_FILE=str(Path(TMP.name)/'accounts.json'),PORTAL_PASSWORD='',PRODUCTION='0',AUTO_SEND='0',REPLY_SYNC_ENABLED='0')
 for key in ('BRAVE_API_KEY','APOLLO_API_KEY','OPENAI_API_KEY','MS_CLIENT_SECRET'): os.environ[key]=''
+os.environ['GOOGLE_ALERTS_ENABLED']='0'
 import store, mailer, security, pipeline, sources, diagnostics, replies
 
 class Checks(unittest.TestCase):
@@ -154,5 +155,72 @@ class DomainDiscoveryChecks(unittest.TestCase):
         with patch.dict(os.environ,{'BRAVE_API_KEY':'mock'}), patch('domain_discovery.suggest',side_effect=RuntimeError('private detail')):
             with self.assertRaisesRegex(ValueError,'Company website search failed'):
                 pipeline.find_contact(sid)
+
+
+class HybridDiscoveryChecks(unittest.TestCase):
+    def setUp(self):
+        store.init()
+        with store.transaction() as c:
+            for table in ('drafts','signals','suppression','audit','processed_replies','kv'):
+                c.execute('DELETE FROM '+table)
+
+    def test_parent_domain_is_not_a_unit(self):
+        import domain_discovery
+        results=[{'url':'https://csir.res.in/','title':'CSIR CCMB','snippet':''},
+                 {'url':'https://www.ccmb.res.in/','title':'CSIR CCMB','snippet':''}]
+        with patch('sources.web_search',return_value=results):
+            candidates=domain_discovery.lookup('CSIR CCMB')
+        self.assertEqual([c['domain'] for c in candidates],['ccmb.res.in'])
+        self.assertEqual(domain_discovery.unique_high(candidates),'ccmb.res.in')
+
+    def test_high_match_save_and_draft_protection(self):
+        candidate={'domain':'ccmb.res.in','confidence':'high'}
+        with patch.dict(os.environ,{'BRAVE_API_KEY':'mock'}),patch('domain_discovery.lookup',return_value=[candidate]),patch('sources.apollo_find_people') as people:
+            sid=store.run("INSERT INTO signals(company,domain,status) VALUES(?,?,'new')",('CSIR CCMB',''))
+            self.assertEqual(pipeline.discover_domain(sid)['status'],'saved')
+            self.assertEqual(store.one('SELECT domain FROM signals WHERE id=?',(sid,))['domain'],'ccmb.res.in')
+            sid2=store.run("INSERT INTO signals(company,domain,status) VALUES(?,?,'new')",('CSIR CCMB',''))
+            store.run('INSERT INTO drafts(signal_id) VALUES(?)',(sid2,))
+            self.assertEqual(pipeline.discover_domain(sid2)['status'],'review')
+            self.assertEqual(store.one('SELECT domain FROM signals WHERE id=?',(sid2,))['domain'],'')
+            people.assert_not_called()
+
+    def test_ambiguous_matches_not_saved(self):
+        with patch.dict(os.environ,{'BRAVE_API_KEY':'mock'}),patch('domain_discovery.lookup',return_value=[{'domain':'acme.com','confidence':'high'},{'domain':'acme.in','confidence':'review'}]):
+            sid=store.run("INSERT INTO signals(company,domain,status) VALUES(?,?,'new')",('Acme',''))
+            self.assertEqual(pipeline.discover_domain(sid)['status'],'review')
+            self.assertEqual(store.one('SELECT domain FROM signals WHERE id=?',(sid,))['domain'],'')
+
+    def test_rss_parse_and_validation(self):
+        import rss_discovery as rss
+        data=b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>IT staffing vendor needed</title><link href="https://www.google.com/url?url=https%3A%2F%2Fcompany.com%2Fnotice"/><content>Data engineering &amp; analytics</content></entry></feed>'
+        result=rss.parse(data)
+        self.assertEqual(result[0]['url'],'https://company.com/notice')
+        self.assertTrue(rss.valid_feed('https://www.google.com/alerts/feeds/123/456'))
+        self.assertFalse(rss.valid_feed('https://www.google.com.evil.com/alerts/feeds/123/456'))
+        self.assertEqual(rss.parse(b'<feed xmlns="http://www.w3.org/2005/Atom"/>'),[])
+        with self.assertRaises(ValueError):
+            rss.parse(b'<!DOCTYPE x [<!ENTITY a "bad">]><x/>')
+        with patch('rss_discovery.requests.get') as get:
+            with self.assertRaises(ValueError): rss.fetch('http://localhost/feed')
+            get.assert_not_called()
+
+    def test_rss_only_scan_deduplicates_and_does_not_fetch_pages(self):
+        result={'url':'https://company.com/notice','title':'IT staffing vendor requirement','snippet':'Data engineering procurement'}
+        with patch.dict(os.environ,{'BRAVE_API_KEY':'','OPENAI_API_KEY':''}),patch('rss_discovery.configured',return_value=[('Vendor','unused')]),patch('rss_discovery.fetch',return_value=[result,result]),patch('sources.web_search') as search,patch('sources.fetch_page') as fetch,patch('sources.apollo_find_people') as people:
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state['new'],1)
+            self.assertFalse(pipeline.scan_state['running'])
+            search.assert_not_called()
+            fetch.assert_not_called()
+            people.assert_not_called()
+        self.assertEqual(len(store.rows('SELECT * FROM signals')),1)
+
+    def test_contact_different_domain_is_not_saved(self):
+        sid=store.run("INSERT INTO signals(company,domain,status) VALUES(?,?,'new')",('Acme','acme.com'))
+        with patch('sources.apollo_find_people',return_value=[{'id':'p1','first_name':'A','last_name':'B','title':'Procurement manager'}]),patch('sources.apollo_enrich',return_value={'email':'a@other.com','first_name':'A','last_name':'B','title':'Procurement manager'}):
+            with self.assertRaisesRegex(ValueError,'different email domain'):
+                pipeline.find_contact(sid)
+        self.assertFalse(store.one('SELECT contact_email FROM signals WHERE id=?',(sid,))['contact_email'])
 
 if __name__=='__main__': unittest.main(verbosity=2)
