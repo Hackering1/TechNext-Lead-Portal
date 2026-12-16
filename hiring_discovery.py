@@ -34,6 +34,7 @@ CONTACT_CUE = re.compile(
 )
 SITE_CONTACT = re.compile(r"\b(?:privacy policy|report this job|help cent(?:er|re)|website support)\b", re.I)
 TIMESTAMP_PREFIX = re.compile(r"^\s*(?:\d{1,2}:)?\d{1,2}\s*(?:AM|PM)\b\s*", re.I)
+TIMESTAMP_IN_EXCERPT = re.compile(r"(?:^|(?<=[.!?])\s+)(?:\d{1,2}:)?\d{1,2}\s*(?:AM|PM)\b\s*", re.I)
 ROLE_SUFFIX = re.compile(r"\s+with\s+\d+\b.*|\s*[|–—]\s*.*|\s+-\s+.*|\s+Job (?:at|for)\s+.*", re.I)
 NUMBER = re.compile(r"(?<![\w/-])(?:\+\d{1,3}[ -]?)?(?:\(\d{2,4}\)[ -]?|\d{2,5}[ -])?\d(?:[ -]?\d){8,11}(?![\w/-])")
 EMPLOYER = re.compile(
@@ -105,7 +106,7 @@ def _company(title, text, board, job):
         name = match[1].strip()
     else:
         return ""
-    name = TIMESTAMP_PREFIX.sub("", name)
+    name = TIMESTAMP_IN_EXCERPT.split(name)[-1].strip()
     if re.match(r"(?i)^(?:we|our team|the company|client|confidential|naukri|linkedin|indeed|foundit)\b", name):
         return ""
     return name
