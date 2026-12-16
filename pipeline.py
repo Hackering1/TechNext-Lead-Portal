@@ -11,6 +11,7 @@ import agent
 import config
 import domain_discovery
 import hiring_discovery
+import linkedin_provider
 import notice_reader
 import official_tenders
 import qualification
@@ -54,7 +55,9 @@ def signal_view(row, *, include_evidence=False):
         r["notice_title"] = raw.split("\n", 1)[0].strip()[:300]
     if include_evidence:
         source = r.get("source") or ""
-        if source == "LinkedIn authorized import":
+        if source == "LinkedIn authorized provider":
+            r["discovered_via"] = "Authorized LinkedIn post provider (automatic)"
+        elif source == "LinkedIn authorized import":
             r["discovered_via"] = "Authorized LinkedIn post import"
         elif source == "paste":
             r["discovered_via"] = "Manual import"
@@ -113,8 +116,14 @@ def _notice_metadata(notice, analysis):
     })
 
 
+def excluded_lead(row):
+    return row["signal_type"] == "hiring_signal" or sources.is_job_board(row["url"], row["source"])
+
+
 def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, automatic=False, count_scan=True, analysis=None):
     """Stores one signal. Returns its id, or None if it was already seen."""
+    if sources.is_job_board(url, source):
+        return None
     text = (text or "").strip()
     if len(text) < 15:
         return None
@@ -124,12 +133,7 @@ def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, 
     a = dict(analysis) if analysis else agent.analyze(notice["text"] if notice else text, notice["url"] if notice else url,
                                   require_buyer=automatic, original_notice=bool(notice))
     if analysis:
-        # Public job-board records are hiring signals, not confirmed external buyer opportunities.
-        if a["signal_type"] == "staffing_requirement":
-            a.update(signal_type="hiring_signal", relevant=True, hard_rejected=False,
-                     quality_reason="Hiring signal only — external vendor intent needs verification")
-        else:
-            a.update(hard_rejected=bool(qualification.hard_rejection(text, scope_text=a["requirement"])))
+        a.update(hard_rejected=bool(qualification.hard_rejection(text, scope_text=a["requirement"])))
     sig = dict(a, evidence_level="original" if notice else "linked" if url else "unlinked")
     total, tier, bd = agent.score(sig)
     status = "new" if (a["relevant"] or keep_irrelevant) and not a["closed_notice"] and not a["hard_rejected"] else "ignored"
@@ -152,6 +156,8 @@ def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, 
 
 def ingest_paste(text, url=""):
     """Accepts several posts separated by a line of three dashes."""
+    if sources.is_job_board(url):
+        return []
     parts = [part for part in re.split(r"(?m)^[ \t]*---[ \t]*\r?$", text) if part.strip()]
     ids = []
     for part in parts:
@@ -257,7 +263,7 @@ def _filter_existing_unqualified():
     """Move clear false positives out of the open queue without deleting records."""
     rows = store.rows("""
         SELECT id, source, url, raw_text, requirement, status, deadline, signal_type FROM signals AS s
-        WHERE status='new' AND COALESCE(signal_type,'')<>'hiring_signal' AND NOT EXISTS (SELECT 1 FROM drafts WHERE signal_id=s.id)
+        WHERE status='new' AND NOT EXISTS (SELECT 1 FROM drafts WHERE signal_id=s.id)
         AND NOT EXISTS (SELECT 1 FROM sales_opportunities WHERE signal_id=s.id)
         ORDER BY id
     """)
@@ -270,23 +276,9 @@ def _filter_existing_unqualified():
             extracted = agent.notice_deadline(row["raw_text"] or "")
             if agent.deadline_passed(extracted):
                 reason = "Application or submission deadline passed"
-        # Older job-board listings were scored as staffing requirements.
-        # Keep genuine employment demand separately, without implying vendor intent.
-        board, listing = hiring_discovery.listing_url(row["url"] or "")
-        if (row["signal_type"] == "staffing_requirement" and board
-                and (board != "LinkedIn" or "/jobs/view/" in listing)
-                and (not reason or reason.startswith("Individual recruitment"))
-                and not qualification.NO_VENDOR.search(row["raw_text"] or "")
-                and not qualification.EXTERNAL.search(row["raw_text"] or "")
-                and not agent.deadline_passed(row["deadline"])):
-            with store.transaction() as c:
-                c.execute("""UPDATE signals SET signal_type='hiring_signal', score=CASE WHEN score>39 THEN 39 ELSE score END, tier='C'
-                    WHERE id=? AND status='new' AND signal_type='staffing_requirement'
-                    AND NOT EXISTS(SELECT 1 FROM drafts WHERE signal_id=signals.id)
-                    AND NOT EXISTS(SELECT 1 FROM sales_opportunities WHERE signal_id=signals.id)""", (row["id"],))
-            rescore(row["id"])
-            _log(f"Lead #{row['id']}: moved to hiring signals for vendor-intent verification.")
-            continue
+        excluded = excluded_lead(row)
+        if excluded:
+            reason = "Job-board vacancy or unverified hiring signal excluded"
         if not reason:
             # High-rated manually imported leads without a source are not verified.
             # Keep them in the queue but remove the misleading Tier A.
@@ -302,14 +294,16 @@ def _filter_existing_unqualified():
                 continue
             c.execute("UPDATE signals SET status='ignored', score=CASE WHEN score>29 THEN 29 ELSE score END, tier='D' WHERE id=?", (row["id"],))
             store.audit(c, "discovery", "unqualified_filtered", detail=f"Lead #{row['id']}: {reason}")
-        scan_state["unqualified_filtered"] += 1
+        scan_state["unqualified_filtered"] = scan_state.get("unqualified_filtered", 0) + 1
+        if excluded:
+            scan_state["job_board_filtered"] = scan_state.get("job_board_filtered", 0) + 1
         _log(f"Lead #{row['id']}: filtered — {reason}.")
 
 
 def _review_existing_notices(reader):
     after = int(store.kv_get("discovery_notice_cursor", "0"))
     candidates = store.rows("""
-        SELECT id, url, raw_text, requirement, roles, skills, deadline, notice FROM signals AS s
+        SELECT id, source, signal_type, url, raw_text, requirement, roles, skills, deadline, notice FROM signals AS s
         WHERE s.status='new' AND COALESCE(s.notice, '') NOT LIKE ?
           AND (s.source <> 'paste' OR (s.notice IS NOT NULL AND COALESCE(s.deadline, '')=''))
           AND s.url <> ''
@@ -320,7 +314,7 @@ def _review_existing_notices(reader):
     for row in candidates:
         sid = row["id"]
         store.kv_set("discovery_notice_cursor", str(sid))
-        if sources.is_linkedin(row["url"]):
+        if sources.is_linkedin(row["url"]) or excluded_lead(row):
             continue
         notice = _read_scan_notice(reader, row["url"])
         supplier_excerpt = not notice and agent.is_supplier_catalog(
@@ -379,7 +373,7 @@ def _match_open_lead_websites(budget):
         return
     after_id = int(store.kv_get("discovery_domain_cursor", "0"))
     candidates = store.rows("""
-        SELECT id FROM signals AS s WHERE status='new'
+        SELECT id, source, url, signal_type FROM signals AS s WHERE status='new'
           AND TRIM(COALESCE(company, '')) <> ''
           AND TRIM(COALESCE(domain, '')) = ''
           AND (COALESCE(deadline, '')='' OR deadline>=?)
@@ -387,6 +381,8 @@ def _match_open_lead_websites(budget):
         ORDER BY CASE WHEN id > ? THEN 0 ELSE 1 END, id LIMIT ?
     """, (agent.opportunity_today(), after_id, budget))
     for row in candidates:
+        if excluded_lead(row):
+            continue
         sid = row["id"]
         scan_state["domain_lookups"] += 1
         try:
@@ -460,6 +456,34 @@ def scan(max_new=60, _reserved=False):
         if reader:
             _review_existing_notices(reader)
 
+        if linkedin_provider.configured():
+            try:
+                items = linkedin_provider.fetch()
+                scan_state["linkedin_provider_received"] = len(items)
+                for item in items:
+                    if done >= max_new:
+                        break
+                    notice = {"format": "provider", "url": item["url"], "text": item["text"]}
+                    sid = ingest(item["text"], item["url"], "LinkedIn authorized provider",
+                                 notice=notice, automatic=True)
+                    if sid:
+                        done += 1
+                        scan_state["new"] += 1
+                        if store.one("SELECT status FROM signals WHERE id=?", (sid,))["status"] == "new":
+                            scan_state["relevant"] += 1
+                            scan_state["linkedin_provider_qualified"] += 1
+                linkedin_provider.record_result(True)
+                successful_sources += 1
+                _log(f"Authorized LinkedIn provider: {len(items)} posts received, "
+                     f"{scan_state['linkedin_provider_qualified']} new qualified opportunities.")
+            except Exception:
+                linkedin_provider.record_result(False)
+                scan_state["errors"] += 1
+                _log("Authorized LinkedIn provider unavailable or invalid; check its configuration.")
+        elif config.flag("LINKEDIN_POST_FEED_AUTHORIZED"):
+            scan_state["errors"] += 1
+            _log("Authorized LinkedIn provider configuration is incomplete or invalid.")
+
         # Official sources keep their dedicated share; business signals are
         # searched before generic alert fallbacks below.
         if official_tenders.enabled():
@@ -491,6 +515,9 @@ def scan(max_new=60, _reserved=False):
             fresh = 0
             relevant = 0
             for res in results:
+                if sources.is_job_board(res.get("url", ""), label):
+                    scan_state["job_board_filtered"] += 1
+                    continue
                 if ("LinkedIn" in label or sources.is_linkedin(res.get("url", ""))) and not sources.is_linkedin_post(res.get("url", "")):
                     continue
                 if done >= ceiling:
@@ -550,61 +577,6 @@ def scan(max_new=60, _reserved=False):
                        ceiling=min(business_ceiling, done + 5))
                 store.kv_set("business_query_cursor", str(index + 1))
                 scan_state["business_queries_run"] += 1
-        if have_brave:
-            hiring_ceiling = min(max_new, done + max(1, max_new // 4))
-            for label, query, fallback in hiring_discovery.QUERIES:
-                if done >= hiring_ceiling:
-                    break
-                try:
-                    results = sources.web_search(query, "pm", count=8, extra_snippets=True)
-                except Exception:
-                    scan_state["errors"] += 1
-                    _log(f"{label}: search failed; check provider quota")
-                    continue
-                successful_sources += 1
-                candidates = [candidate for result in results if (candidate := hiring_discovery.qualify(result))]
-                if not candidates:
-                    try:
-                        retry = sources.web_search(fallback, "pm", count=8, extra_snippets=True)
-                    except Exception:
-                        scan_state["errors"] += 1
-                        _log(f"{label}: fallback search unavailable")
-                    else:
-                        results += retry
-                        candidates = [candidate for result in retry if (candidate := hiring_discovery.qualify(result))]
-                candidates.sort(key=lambda item: item[3]["signal_type"] != "staffing_partnership")
-                fresh = partners = review = 0
-                for board, url, text, analysis in candidates:
-                    if done >= hiring_ceiling or fresh >= 4:
-                        break
-                    if sid := ingest(text, url, board, automatic=True, analysis=analysis):
-                        fresh += 1
-                        saved = store.one("SELECT status,signal_type FROM signals WHERE id=?", (sid,))
-                        if saved["status"] == "new":
-                            if saved["signal_type"] == "hiring_signal":
-                                review += 1
-                            else:
-                                partners += 1
-                        done += 1
-                scan_state["new"] += fresh
-                scan_state["relevant"] += partners
-                scan_state["hiring_signals"] += review
-                _log(f"{label}: {len(results)} search results, {fresh} new, {partners} qualified partner requests, {review} hiring signals for review")
-
-            for lead in store.rows(
-                "SELECT id, source, url, company, requirement, raw_text FROM signals WHERE source IN ('foundit','Naukri') "
-                "AND status='new' AND analysis_mode='rules' AND signal_type IN ('staffing_requirement','hiring_signal') ORDER BY id DESC LIMIT 100"
-            ):
-                if lead["source"] == "foundit":
-                    company = hiring_discovery.TIMESTAMP_PREFIX.sub("", lead["company"] or "")
-                    requirement = hiring_discovery.role_title(lead["requirement"] or "")
-                else:
-                    title = (lead["raw_text"] or "").partition("\n")[0]
-                    company = hiring_discovery.naukri_company(title, lead["url"] or "")
-                    requirement = lead["requirement"]
-                if company and company != lead["company"]:
-                    store.run("UPDATE signals SET company=?, requirement=? WHERE id=? AND company=? AND requirement=?",
-                              (company, requirement, lead["id"], lead["company"], lead["requirement"]))
         tender_ceiling = min(done + 10, max_new)
         for q in queries:
             if q.get("priority") == "official" and done < tender_ceiling:
@@ -660,7 +632,8 @@ def _begin_scan():
                       domain_lookups=0, domains_review=0, domains_unmatched=0,
                       rss_empty_feeds=0, rss_fallback_searches=0, errors=0,
                       notices_read=0, pdf_notices_read=0, notices_unavailable=0,
-                      vendor_pages_filtered=0, closed_notices_filtered=0, unqualified_filtered=0, business_queries_run=0, hiring_signals=0,
+                      vendor_pages_filtered=0, closed_notices_filtered=0, unqualified_filtered=0, business_queries_run=0, job_board_filtered=0,
+                      linkedin_provider_received=0, linkedin_provider_qualified=0,
                       official_notices_saved=0, official_notices_updated=0,
                       started=store.now(), finished="", outcome=None)
 
@@ -752,8 +725,8 @@ def make_draft(signal_id):
     row = store.one("SELECT * FROM signals WHERE id=?", (signal_id,))
     if not row or row["status"] in DELETED_STATES:
         raise ValueError("Signal not found")
-    if row["signal_type"] == "hiring_signal":
-        raise DraftConflict("This is a hiring signal, not an external vendor opportunity. Verify it before outreach.")
+    if excluded_lead(row):
+        raise DraftConflict("Job-board vacancies and unverified hiring signals are excluded from outreach.")
     if row["status"] == "ignored":
         raise DraftConflict("This record is ignored and cannot be drafted.")
     if agent.deadline_passed(row["deadline"]):

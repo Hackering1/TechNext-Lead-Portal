@@ -160,6 +160,7 @@ def status():
         role=role(), user=actor(), live_blocker=security.live_blocker(),
         integration_checks=diagnostics.status(),
         scan=pipeline.scan_state, rss=rss_discovery.status(),
+        linkedin_provider=pipeline.linkedin_provider.status(),
         domain_auto=bool(pipeline.domain_lookup_budget()),
         official_sources=list(pipeline.official_tenders.SOURCE_LABELS) if pipeline.official_tenders.enabled() else [],
     )
@@ -190,7 +191,7 @@ def list_signals():
     sql += " ORDER BY score DESC, id DESC LIMIT 300"
     out = [pipeline.signal_view(r) for r in store.rows(sql, args)]
     if st == "open":
-        out = [lead for lead in out if not lead["notice_closed"]]
+        out = [lead for lead in out if not lead["notice_closed"] and not pipeline.excluded_lead(lead)]
     if q:
         out = [s for s in out if q in " ".join(str(s.get(k, "")) for k in ("company", "requirement", "location", "contact_name", "type_label")).lower()]
     drafts = {d["signal_id"]: d["id"] for d in store.rows("SELECT id, signal_id FROM drafts WHERE status IN ('pending','approved')")}
@@ -277,6 +278,8 @@ def paste():
                 raise ValueError
         except ValueError:
             return bad("Enter a valid HTTP or HTTPS source URL.")
+    if pipeline.sources.is_job_board(url):
+        return bad("Job-board vacancies are excluded. Provide an actual buyer or vendor request instead.")
     ids = pipeline.ingest_paste(body["text"], url)
     if not ids:
         return bad("Nothing new to add. The text was empty, too short, or already in the portal.")
@@ -302,8 +305,8 @@ def import_linkedin():
 @app.post("/api/scan")
 @auth
 def start_scan():
-    if not config.get("BRAVE_API_KEY") and not rss_discovery.configured() and not pipeline.official_tenders.enabled():
-        return bad("Enable an official tender source, Brave Search or Google Alerts first.")
+    if not config.get("BRAVE_API_KEY") and not rss_discovery.configured() and not pipeline.official_tenders.enabled() and not pipeline.linkedin_provider.configured():
+        return bad("Enable an authorized post provider, official tender source, Brave Search or Google Alerts first.")
     return jsonify(started=pipeline.scan_in_background())
 
 

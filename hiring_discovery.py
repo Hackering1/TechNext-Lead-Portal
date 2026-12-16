@@ -42,20 +42,6 @@ EMPLOYER = re.compile(
     r"(?im)\b(?:company|employer|hiring organisation|hiring organization)\s*:\s*([^\n;|]{2,90}?)(?:\.\s+(?=[A-Z])|[\n;|]|$)"
     r"|\b([\w][\w &.'-]{1,75}?)\s+(?:is hiring|is seeking|is recruiting|is looking for)\b",
 )
-QUERY_SCOPE = '("software engineer" OR BPO OR staffing OR telecom OR logistics OR warehouse)'
-QUERIES = (
-    ("LinkedIn partner requests", 'site:linkedin.com ("looking for staffing partners" OR "recruitment vendors" '
-     'OR "vendor empanelment" OR "outsourcing partners" OR "logistics partners") India',
-     'site:linkedin.com/posts "looking for staffing partners"'),
-    ("LinkedIn hiring posts", "site:linkedin.com/jobs/view " + QUERY_SCOPE + " India",
-     'site:linkedin.com/jobs "customer service" India'),
-    ("Naukri vacancies", "site:naukri.com " + QUERY_SCOPE,
-     'site:naukri.com "job description" "BPO"'),
-    ("Indeed vacancies", "site:in.indeed.com " + QUERY_SCOPE,
-     'site:in.indeed.com/viewjob warehouse "job description"'),
-    ("foundit vacancies", "site:foundit.in/job " + QUERY_SCOPE,
-     'site:foundit.in "Job Description" telecom'),
-)
 
 
 def listing_url(value):

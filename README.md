@@ -87,9 +87,11 @@ access are distinct.
   procurement signal and a TechNext service match. Direct candidate hiring,
   explicit no-vendor posts, closed applications, supplier marketing, internal QA
   records and unrelated connectivity/equipment notices are not qualified leads.
-  Public hiring listings from LinkedIn, Naukri, Indeed and foundit remain in a
-  separate low-priority Hiring signal (verify) category, with drafting blocked
-  until an external business need is established.
+  Naukri, foundit, Indeed, LinkedIn Jobs and other job-board/ATS listings are
+  excluded before fetching or scoring, even if an incidental public search
+  returns them. LinkedIn posts with a genuine vendor request remain eligible.
+  Old hiring signals are removed from the open lead view and new drafting is
+  blocked; historical protected drafts and CRM records are not deleted.
   Existing clearly irrelevant, untracked and undrafted records are ignored on
   the next scan, not deleted. Active CRM and draft records are preserved.
 - The `POST /api/signals/linkedin` endpoint accepts an authorized operator's
@@ -107,7 +109,29 @@ Example request body (synthetic data; not a live LinkedIn post):
 {"items":[{"url":"https://www.linkedin.com/posts/example_activity-1234567890123456789-example","text":"Company: Example Buyer. Seeking a staffing partner for Data Engineering roles."}]}
 ```
 
-A direct personalized feed integration remains pending a provider/API with
-explicitly approved access to the required feed or post-search product.
-Ordinary sign-in or an OAuth token alone does not establish such access.
+### Automatic authorized post provider (optional)
+
+The discovery engine can poll an admin-configured HTTPS JSON endpoint on each
+scan. This is a generic provider contract, **not** an official LinkedIn feed API.
+Only enable it after verifying that the provider is expressly authorized to
+supply the relevant third-party LinkedIn post content, including storage and
+processing for lead qualification. Ordinary sign-in, posting permissions or
+an OAuth token do not establish such access.
+
+Set the following values in the deployment's secret environment settings:
+- `LINKEDIN_POST_FEED_AUTHORIZED=1` (confirm authorization only after verification)
+- `LINKEDIN_POST_FEED_URL` (public HTTPS provider endpoint; no query string or redirect)
+- `LINKEDIN_POST_FEED_TOKEN` (provider bearer token; never commit it)
+
+The provider returns HTTP 200 JSON using the same `items` schema as above,
+with up to 30 posts, each original permalink and exact source text, and at
+most 512 KiB per response. An empty items list is valid. The provider is
+responsible for exposing recent, rotating batches without losing posts across
+polls; scans deduplicate stable LinkedIn identities. Provider results are
+automatically qualified with the same buyer-intent rules, with provenance and
+separate scan counts. The Discovery page reports unconfigured, first-sync
+pending, successful latest sync or failure. Until an authorized endpoint is
+configured, the provider is disabled and public-index discovery is incomplete.
+For continuous operation use the existing scheduled scanner on an always-on VPS;
+Render staging scheduling remains disabled.
 Discovery never sends outreach. Human review stays required.

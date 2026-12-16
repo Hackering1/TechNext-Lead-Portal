@@ -389,7 +389,8 @@ class HybridDiscoveryChecks(unittest.TestCase):
         self.assertEqual(listing["listing_details"], {
             "experience": "1 to 4 years", "employment_type": "Full-time", "work_mode": "Hybrid",
         })
-        self.assertNotIn("source_evidence", client.get("/api/signals?status=open").get_json()[0])
+        self.assertFalse(client.get("/api/signals?status=open").get_json())
+        self.assertNotIn("source_evidence", client.get("/api/signals?status=all").get_json()[0])
         draft = store.run("INSERT INTO drafts(signal_id, status) VALUES (?, 'approved')", (sid,))
         self.assertEqual(client.post(f"/api/signals/{sid}/trash").status_code, 409)
         store.run("UPDATE drafts SET status='rejected' WHERE id=?", (draft,))
@@ -400,9 +401,10 @@ class HybridDiscoveryChecks(unittest.TestCase):
         self.assertEqual(client.get("/api/signals?status=deleted").get_json()[0]["id"], sid)
         self.assertEqual(client.post(f"/api/signals/{sid}/draft").status_code, 404)
         self.assertEqual(client.post(f"/api/signals/{sid}/restore").status_code, 200)
-        self.assertEqual(client.get("/api/signals?status=open").get_json()[0]["status"], "drafted")
+        self.assertFalse(client.get("/api/signals?status=open").get_json())
+        self.assertEqual(client.get("/api/signals?status=all").get_json()[0]["status"], "drafted")
 
-    def test_hiring_discovery_keeps_listings_but_prioritizes_partner_requests(self):
+    def test_legacy_listing_parser_does_not_allow_new_job_board_ingest(self):
         from hiring_discovery import qualify
 
         partner = qualify({
@@ -439,13 +441,10 @@ class HybridDiscoveryChecks(unittest.TestCase):
                 self.assertEqual(analysis["company"], "Example Logistics")
                 self.assertEqual(analysis["signal_type"], "staffing_requirement")
                 self.assertEqual(analysis["notice_contact"], {})
-                sid = pipeline.ingest("Hiring signal: " + job["snippet"], original, board, automatic=True, analysis=analysis)
-                row = store.one("SELECT signal_type,score,status FROM signals WHERE id=?", (sid,))
-                self.assertEqual(row["signal_type"], "hiring_signal")
-                self.assertEqual(row["status"], "new")
-                self.assertLessEqual(row["score"], 39)
-                with self.assertRaises(pipeline.DraftConflict):
-                    pipeline.make_draft(sid)
+                with patch("agent.analyze") as analyze:
+                    self.assertIsNone(pipeline.ingest("Hiring signal: " + job["snippet"], original, board, automatic=True, analysis=analysis))
+                    analyze.assert_not_called()
+                self.assertIsNone(store.one("SELECT id FROM signals WHERE url=?", (original,)))
                 self.assertNotIn("from=search", original)
                 self.assertIsNone(qualify({**job, "snippet": job["snippet"] + " This job has expired."}))
         self.assertIsNone(qualify({"title": "IT staffing", "url": "https://www.linkedin.com/company/supplier",
@@ -1084,15 +1083,82 @@ class LinkedInLeadQualityChecks(unittest.TestCase):
         self.assertEqual(row["contact_email"], "vendors@example.test")
         self.assertEqual(pipeline.agent.notice_contact("Unrelated information support@example.test", designated_only=True), {})
 
-    def test_legacy_direct_job_board_record_is_separate_hiring_signal(self):
+    def test_legacy_direct_job_board_record_is_ignored(self):
         sid=store.run("INSERT INTO signals(source,url,signal_type,status,score,tier,requirement,raw_text) VALUES(?,?,?,?,?,?,?,?)",
                       ("Naukri","https://www.naukri.com/job-listings-software-engineer-example-1234",
                        "staffing_requirement","new",80,"A","Software Engineer","Hiring a software engineer."))
         pipeline._filter_existing_unqualified()
         row=store.one("SELECT * FROM signals WHERE id=?",(sid,))
-        self.assertEqual(row["signal_type"], "hiring_signal")
-        self.assertEqual(row["status"], "new")
-        self.assertLessEqual(row["score"], 39)
+        self.assertEqual(row["status"], "ignored")
+        self.assertEqual(row["tier"], "D")
+        self.assertLessEqual(row["score"], 29)
+
+    def test_job_boards_excluded_from_public_search_before_fetch_or_ai(self):
+        results = [{"url": url, "title": "Staffing partner", "snippet": "Company: Example Buyer. Seeking IT staffing partners."}
+                   for url in ("https://naukri.com/roles", "https://www.foundit.in/job/123",
+                               "https://in.indeed.com/viewjob?jk=1", "https://www.linkedin.com/jobs/view/1",
+                               "https://jobs.lever.co/example/1", "https://www.shine.com/job/1")]
+        queries = [{"q": "staffing partner", "label": "Business", "priority": "business"}]
+        with patch.dict(os.environ, {"BRAVE_API_KEY": "mock", "DOMAIN_AUTO_DISCOVERY":"0","READ_PUBLIC_NOTICES":"1"}), \
+             patch("config.queries", return_value=queries), patch("sources.web_search",return_value=results) as search, \
+             patch("notice_reader.NoticeReader.read") as reader, patch("agent.analyze") as model:
+            pipeline.scan()
+            search.assert_called_once()
+            reader.assert_not_called()
+            model.assert_not_called()
+            self.assertEqual(pipeline.scan_state["job_board_filtered"], len(results))
+            self.assertEqual(pipeline.scan_state["new"], 0)
+        self.assertFalse(store.rows("SELECT * FROM signals"))
+
+    def test_authorized_provider_auto_ingests_and_deduplicates(self):
+        import linkedin_provider
+        items = [{"url":"https://www.linkedin.com/posts/example_partners-activity-1234567890123456789-abcd",
+                  "text":"Company: Example Buyer. Looking for staffing partners for ongoing IT requirements in India."},
+                 {"url":"https://www.linkedin.com/posts/example_jobs-activity-1234567890123456788-abcd",
+                  "text":"Hiring a software engineer for full-time employment. Apply with your resume."}]
+        with patch.dict(os.environ, {"BRAVE_API_KEY":"", "LINKEDIN_POST_FEED_AUTHORIZED":"1",
+                                     "LINKEDIN_POST_FEED_URL":"https://provider.example.test/posts",
+                                     "LINKEDIN_POST_FEED_TOKEN":"test-token", "DOMAIN_AUTO_DISCOVERY":"0"}), \
+             patch("linkedin_provider.fetch", return_value=items), patch("agent.llm_json",return_value=None):
+            self.assertEqual(linkedin_provider.status()["state"], "unverified")
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state["linkedin_provider_received"], 2)
+            self.assertEqual(pipeline.scan_state["linkedin_provider_qualified"], 1)
+            self.assertEqual(linkedin_provider.status()["state"], "verified")
+            row=store.one("SELECT * FROM signals WHERE status='new'")
+            detail=pipeline.signal_view(row,include_evidence=True)
+            self.assertEqual(detail["discovered_via"],"Authorized LinkedIn post provider (automatic)")
+            self.assertEqual(detail["source_evidence"],items[0]["text"])
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state["new"], 0)
+            with patch("linkedin_provider.fetch", side_effect=RuntimeError("private provider detail")):
+                pipeline.scan()
+                self.assertEqual(linkedin_provider.status()["state"],"error")
+                self.assertNotIn("private provider detail",str(pipeline.scan_state))
+        self.assertEqual(len(store.rows("SELECT * FROM signals")), 2)
+
+    def test_provider_rejects_bad_endpoint_or_invalid_response(self):
+        import linkedin_provider
+        import json
+        settings={"LINKEDIN_POST_FEED_AUTHORIZED":"1","LINKEDIN_POST_FEED_URL":"https://provider.example.test/posts",
+                  "LINKEDIN_POST_FEED_TOKEN":"test-token"}
+        with patch.dict(os.environ, settings), patch("linkedin_provider.sources.public_url", return_value=True), \
+             patch("linkedin_provider.requests.get") as get:
+            response=get.return_value.__enter__.return_value
+            response.status_code=200
+            response.iter_content.return_value=[json.dumps({"items":[]}).encode()]
+            self.assertEqual(linkedin_provider.fetch(),[])
+            self.assertFalse(get.call_args.kwargs["allow_redirects"])
+            self.assertEqual(get.call_args.kwargs["headers"]["Authorization"],"Bearer test-token")
+            response.iter_content.return_value=[json.dumps({"items":[{"url":"https://www.linkedin.com/jobs/view/1","text":"Vacancy with a job description."}]}).encode()]
+            with self.assertRaises(ValueError): linkedin_provider.fetch()
+            response.status_code=302
+            with self.assertRaises(ValueError): linkedin_provider.fetch()
+            for url in ("https://www.linkedin.com/feed/", "http://provider.example.test/posts","https://provider.example.test/posts?key=secret"):
+                with patch.dict(os.environ,{"LINKEDIN_POST_FEED_URL":url}):
+                    self.assertFalse(linkedin_provider.configured())
+            with patch.dict(os.environ,{"LINKEDIN_POST_FEED_AUTHORIZED":"0"}):
+                self.assertFalse(linkedin_provider.configured())
 
     def test_business_query_rotation_searches_before_generic_alerts(self):
         queries=[{"q":"specific vendor phrase "+str(i),"label":"Business "+str(i),"priority":"business","freshness":"pm"} for i in range(4)]

@@ -1,7 +1,7 @@
 """Lead sources: Brave Search API, public web pages (robots.txt respected), Apollo API.
 
 LinkedIn pages are never fetched. LinkedIn posts reach the portal as search-result
-snippets (from the search API) or as text you paste in.
+snippets (from the search API), authorized provider feeds or authorized imports.
 """
 import re
 from html import unescape
@@ -36,6 +36,37 @@ def is_linkedin_post(url):
                     and not p.username and not p.password and p.port in (None, 443)
                     and (p.path.startswith("/posts/") or p.path.startswith("/feed/update/"))
                     and re.search(r"(?:activity-|share-|ugcPost-|urn:li:(?:activity|share|ugcPost):)\d+(?:[-/]|$)", p.path, re.I))
+    except (ValueError, TypeError):
+        return False
+
+
+# Vacancy aggregators and applicant-tracking platforms are not buyer sources.
+JOB_BOARD_HOSTS = frozenset({
+    "naukri.com", "naukri.in", "indeed.com", "indeed.co.in", "indeed.co.uk",
+    "foundit.in", "foundit.com", "foundit.sg", "foundit.my", "monster.com",
+    "monsterindia.com", "glassdoor.com", "glassdoor.co.in", "shine.com",
+    "timesjobs.com", "internshala.com", "ziprecruiter.com", "careerbuilder.com",
+    "simplyhired.com", "dice.com", "wellfound.com", "talent.com", "jobrapido.com",
+    "jooble.org", "cutshort.io", "iimjobs.com", "hirist.com", "freshersworld.com",
+    "apna.co", "workindia.in", "jobstreet.com", "jobsdb.com", "seek.com.au",
+    "greenhouse.io", "myworkdayjobs.com", "lever.co", "smartrecruiters.com",
+    "ashbyhq.com", "bamboohr.com", "recruitee.com", "workable.com",
+})
+JOB_BOARD_LABELS = frozenset({
+    "naukri", "naukri vacancies", "indeed", "indeed vacancies", "foundit",
+    "foundit vacancies", "monster", "glassdoor", "shine", "timesjobs",
+    "internshala", "linkedin jobs", "linkedin hiring posts", "job board",
+})
+
+
+def is_job_board(url="", source=""):
+    if (source or "").strip().casefold() in JOB_BOARD_LABELS:
+        return True
+    try:
+        p = urlparse(url or "")
+        host = (p.hostname or "").lower().rstrip(".")
+        return (any(host == domain or host.endswith("." + domain) for domain in JOB_BOARD_HOSTS)
+                or (is_linkedin(url) and bool(re.match(r"^/jobs?(?:/|$)", p.path, re.I))))
     except (ValueError, TypeError):
         return False
 
