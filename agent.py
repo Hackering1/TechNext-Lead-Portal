@@ -60,6 +60,13 @@ DEADLINE_RE = re.compile(
     rf"\s*(?:{TIME_VALUE}\s*(?:on\s+|,\s*)?)?(?P<date>{DATE_VALUE})\b",
     re.I,
 )
+SUBMISSION_SECTION_RE = re.compile(
+    r"(?im)^[ \t]*(?:submission of tenders?(?: and closing date)?|tender submission(?: and closing date)?)"
+    r"[ \t]*:?"
+)
+SUBMISSION_CUTOFF_RE = re.compile(
+    rf"\b(?:before|no later than|by)\s+{TIME_VALUE}\s+(?:on\s+)?(?P<date>{DATE_VALUE})\b", re.I,
+)
 CLOSED_NOTICE_RE = re.compile(
     r"(?im)^[ \t]*(?:(?:(?:tender|bid|procurement|opportunity)\s+)?status\s*:?\s*"
     r"(?:(?:awarded|closed|cancelled|canceled|withdrawn|expired)\b)"
@@ -107,7 +114,14 @@ def notice_deadline(text):
     matches = [(m, _parse_date(m["date"])) for m in DEADLINE_RE.finditer(text)]
     if revised := [value for m, value in matches if value and (m["extension"] or m["post_extension"])]:
         return revised[-1]
-    return next((value for _, value in matches if value), "")
+    direct = next((value for _, value in matches if value), "")
+    if direct:
+        return direct
+    for section in SUBMISSION_SECTION_RE.finditer(text):
+        closing = SUBMISSION_CUTOFF_RE.search(text, section.end(), section.end() + 1800)
+        if closing and (value := _parse_date(closing["date"])):
+            return value
+    return ""
 
 
 def opportunity_today():
@@ -137,13 +151,17 @@ def notice_contact(text, *, designated_only=False):
         name = re.match(r"(?:(?i:name)\s*:\s*)?([^\W\d_][\w.'’\-]*(?:[ \t]+[^\W\d_][\w.'’\-]*){1,5})\s*(?=[,;\n]|$)", context)
         if name:
             value = name[1].strip()
-            if re.search(r"\b(?:office|department|team|division|desk|unit|section|authority|services)\b", value, re.I):
+            if re.search(r"\b(?:office|department|team|division|desk|unit|section|branch|authority|services)\b", value, re.I):
                 contact["office"] = value
             elif not re.fullmatch(r"(?:details|information|queries|enquiries)(?:\s+.*)?", value, re.I):
                 contact["name"] = value
         title = NOTICE_TITLE_RE.search(context)
         if title:
             contact["title"] = title[1].strip()
+        elif not contact:
+            role = re.match(r"([^\n;:]{3,80}\b(?:engineer|officer|manager|director|specialist)\s*\([^\n;:]{2,35}\))\s*(?:\n|$)", context, re.I)
+            if role:
+                contact["title"] = role[1].strip()
     email_matches = (EMAIL_RE.match(context, match.end()) for match in NOTICE_EMAIL_RE.finditer(context))
     email = next((hit[0] for hit in email_matches if hit), "")
     if not email and blocks:
