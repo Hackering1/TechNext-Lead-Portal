@@ -5,7 +5,7 @@ rules. Priority scoring is always plain code, so rankings are explainable and re
 """
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 import requests
 
@@ -26,21 +26,50 @@ GENERIC_LOCAL = {"info", "contact", "sales", "admin", "hello", "support", "offic
 FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "rediffmail.com", "live.com"}
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 NOTICE_CONTACT_RE = re.compile(
-    r"(?im)(?:^|(?<=[.;])\s+)[ \t]*(?:(?:project|tender|bid|procurement|recruitment)\s+)?"
+    r"(?im)(?:^|(?<=[.;])\s+)[ \t]*(?:(?:primary|project|tender|bid|procurement|recruitment)\s+)?"
     r"(?:contact(?:\s+(?:person|officer|name|details))?|name of (?:the )?(?:contact person|tender inviting authority)"
-    r"|(?:for )?(?:technical|tender|procurement|bid) (?:queries|enquiries))"
+    r"|(?:for )?(?:technical|tender|procurement|bid|project) (?:queries|enquiries)"
+    r"|correspondence details)"
     r"(?:[ \t]*[:\-]\s*|[ \t]*\r?\n[ \t]*)(?=\S)"
 )
 NOTICE_EMAIL_RE = re.compile(r"(?i)\b(?:e-?mail|send (?:applications|proposals|bids|profiles) to)\s*[:\-]?\s*")
 NOTICE_PHONE_RE = re.compile(
-    r"(?i)\b(?:phone(?:\s+(?:no\.?|number))?|tel(?:ephone)?\.?|mobile)\s*[:\-]?\s*"
-    r"(\+?\d[\d(). \t\-]{5,24}\d)(?![\d/-])"
+    r"(?i)\b(?:phone|tel(?:ephone)?\.?|mobile)\s*(?:no\.?|number)?\s*[:\-]?\s*"
+    r"((?:\+?\d|\(\d)[\d(). \t\-]{5,24}\d)(?![\d/-])"
 )
-NOTICE_TITLE_RE = re.compile(r"(?im)(?:^|[;,])\s*(?:title|designation|role)\s*:\s*([^;\n,]{2,90})")
+NOTICE_TITLE_RE = re.compile(r"(?im)(?:^|[;,])\s*(?:title|designation|position|role)\s*:\s*([^;\n,]{2,90})")
+CONTACT_END_RE = re.compile(
+    r"(?im)^[ \t]*(?:closing\s+(?:date|time)|deadline|scope\s+of\s+work|submission\s+(?:of|instructions)"
+    r"|tender reference|opening date|general enquiries|customer support|website support)\b"
+)
+DEADLINE_LABEL = (
+    r"(?:bid\s+end\s+(?:date|time)|(?:bid|proposal|tender|application)\s+(?:submission\s+)?"
+    r"(?:deadline|closing\s+date|closes?)|last\s+date(?:\s+(?:and|&)\s+time)?"
+    r"(?:\s+for\s+(?:submission|receipt)(?:\s+of\s+(?:bids|tenders|proposals))?)?"
+    r"|closing\s+date(?:\s*/\s*time|\s+and\s+time)?|submission\s+deadline|deadline|due\s+date)"
+)
+DATE_VALUE = (
+    r"\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|"
+    r"\d{1,2}[ \t-]+[A-Za-z]{3,9}[ \t,-]+\d{4}|[A-Za-z]{3,9}[ \t]+\d{1,2},?[ \t]+\d{4}"
+)
+TIME_VALUE = r"(?:\d{1,2}[:.]\d{2}(?:\s*(?:a\.?m\.?|p\.?m\.?|noon))?|noon|midnight)"
+DEADLINE_RE = re.compile(
+    rf"\b(?P<extension>(?:revised|extended|new)\s+)?{DEADLINE_LABEL}\b"
+    rf"(?:\s+(?:has\s+been\s+)?(?P<post_extension>extended|revised)\s+to)?"
+    rf"[ \t:\u2013\u2014-]*(?:\s*(?:is|at|on|by|of)\b[ \t]*)?"
+    rf"\s*(?:{TIME_VALUE}\s*(?:on\s+|,\s*)?)?(?P<date>{DATE_VALUE})\b",
+    re.I,
+)
+CLOSED_NOTICE_RE = re.compile(
+    r"(?im)^[ \t]*(?:(?:(?:tender|bid|procurement|opportunity)\s+)?status\s*:?\s*"
+    r"(?:(?:awarded|closed|cancelled|canceled|withdrawn|expired)\b)"
+    r"|(?:contract award notice|notice of award|tender cancellation notice)(?:\s*[:\-–].*)?$)"
+)
 BUYER_EVIDENCE_RE = re.compile(
     r"\b(?:invites?\s+(?:(?:sealed|online|eligible)\s+)?(?:bids?|quotations?|proposals?|applications?|tenders?)"
     r"|request\s+for\s+(?:proposals?|quotations?|empanelment)"
     r"|tender\s+(?:notice|reference|no\.?|number)"
+    r"|tender\s+for\s+the\s+(?:supply|provision|delivery|implementation|design)"
     r"|(?:bid|proposal|application)\s+submission\s+(?:deadline|date|closes?)"
     r"|(?<!you )(?:is|are|we're)\s+(?:seeking|looking\s+for|hiring|recruiting)"
     r"|(?:urgent|immediate)\s+requirement\s*:?"
@@ -51,14 +80,43 @@ BUYER_EVIDENCE_RE = re.compile(
 VENDOR_OFFER_RE = re.compile(
     r"\b(?:our\s+(?:IT\s+)?staffing\s+(?:services|solutions)|(?:IT\s+)?staffing\s+service\s+offerings"
     r"|(?:we|our team)\s+(?:offer|provide|deliver)\s+.{0,50}(?:staffing|IT services|data engineering)"
-    r"|offers?\s+ready[- ]to[- ]deploy\s+.{0,80}(?:staff|resources|talent))\b",
+    r"|offers?\s+ready[- ]to[- ]deploy\s+.{0,80}(?:staff|resources|talent)"
+    r"|(?:hire|outsource|augment)\s+(?:your\s+)?(?:dedicated\s+)?(?:our|remote|expert)\s+"
+    r"(?:developers|engineers|talent|team)|schedule\s+a\s+(?:free\s+)?consultation)\b",
     re.I,
+)
+VENDOR_LANDING_RE = re.compile(
+    r"\b(?:case study|customer success stor(?:y|ies)|why choose us|request a quote|"
+    r"(?:book|schedule)\s+(?:a\s+)?(?:demo|consultation)|our services)\b", re.I,
+)
+FORMAL_BUYER_RE = re.compile(
+    r"\b(?:request for (?:proposals?|quotations?)|tender (?:notice|reference|for the provision)|"
+    r"invites?\s+(?:(?:sealed|online|eligible)\s+)?(?:bids?|quotations?|proposals?|tenders?))\b", re.I,
 )
 MAX_NOTICE_TEXT = 100_000
 
 
 def is_supplier_catalog(text):
-    return not BUYER_EVIDENCE_RE.search(text) and bool(VENDOR_OFFER_RE.search(text))
+    return bool(VENDOR_OFFER_RE.search(text) and (
+        not BUYER_EVIDENCE_RE.search(text)
+        or (VENDOR_LANDING_RE.search(text) and not FORMAL_BUYER_RE.search(text))
+    ))
+
+
+def notice_deadline(text):
+    matches = [(m, _parse_date(m["date"])) for m in DEADLINE_RE.finditer(text)]
+    if revised := [value for m, value in matches if value and (m["extension"] or m["post_extension"])]:
+        return revised[-1]
+    return next((value for _, value in matches if value), "")
+
+
+def opportunity_today():
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def deadline_passed(value):
+    day = _parse_date(value)
+    return bool(day and day < opportunity_today())
 
 
 def notice_contact(text, *, designated_only=False):
@@ -67,7 +125,7 @@ def notice_contact(text, *, designated_only=False):
     if blocks:
         start = blocks[0].end()
         end = blocks[1].start() if len(blocks) > 1 else len(text)
-        context = text[start:min(end, start + 550)]
+        context = CONTACT_END_RE.split(text[start:min(end, start + 550)], maxsplit=1)[0]
         if not designated_only:
             context = re.split(r"\n[ \t]*\n", context, maxsplit=1)[0]
     else:
@@ -78,7 +136,11 @@ def notice_contact(text, *, designated_only=False):
     if blocks:
         name = re.match(r"(?:(?i:name)\s*:\s*)?([^\W\d_][\w.'’\-]*(?:[ \t]+[^\W\d_][\w.'’\-]*){1,5})\s*(?=[,;\n]|$)", context)
         if name:
-            contact["name"] = name[1].strip()
+            value = name[1].strip()
+            if re.search(r"\b(?:office|department|team|division|desk|unit|section|authority|services)\b", value, re.I):
+                contact["office"] = value
+            elif not re.fullmatch(r"(?:details|information|queries|enquiries)(?:\s+.*)?", value, re.I):
+                contact["name"] = value
         title = NOTICE_TITLE_RE.search(context)
         if title:
             contact["title"] = title[1].strip()
@@ -109,6 +171,8 @@ def _analysis_excerpt(text):
         extracts.append(text[match.start():match.start() + 1600])
     for match in list(NOTICE_CONTACT_RE.finditer(text))[:5]:
         extracts.append(text[max(0, match.start() - 80):match.end() + 600])
+    for match in list(DEADLINE_RE.finditer(text))[:4]:
+        extracts.append(text[max(0, match.start() - 60):match.end() + 100])
     return "\n\n".join([text[:6500], *extracts, text[-4000:]])
 
 
@@ -195,7 +259,8 @@ def llm_json(system, user, max_tokens=900):
 # ------------------------------------------------------------------ extraction
 def _parse_date(s):
     s = (s or "").strip()
-    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%d %b %Y", "%d %B %Y", "%b %d, %Y", "%B %d, %Y"):
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%d %b %Y", "%d %B %Y",
+                "%b %d, %Y", "%B %d, %Y", "%b %d %Y", "%B %d %Y"):
         try:
             return datetime.strptime(s, fmt).date().isoformat()
         except ValueError:
@@ -237,12 +302,7 @@ def rules_extract(text, url=""):
     m = re.search(r"(?is)(?:regards|thanks|thank you|best)[,\s]*\n\s*([A-Z][a-z]+(?: [A-Z][a-z]+){0,2})", text)
     if m:
         name = m.group(1)
-    deadline = ""
-    m = re.search(r"(?i)(?:last date|deadline|closing date|due date|submission date|bid end date)[^0-9]{0,40}?"
-                  r"(\d{1,2}[ \-/][A-Za-z]{3,9}[ \-/,]*\d{4}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4}|\d{4}-\d{2}-\d{2})", text)
-    if m:
-        deadline = _parse_date(m.group(1).replace(",", "").replace("-", " ").replace("/", " ")) or \
-                   _parse_date(m.group(1))
+    deadline = notice_deadline(text)
     urgency = "high" if re.search(r"urgent|immediate|asap|priority", low) else "medium" if deadline else "low"
     relevant = stype != "other" and (bool(skills) or stype in ("vendor_empanelment", "staffing_partnership")
                                       and re.search(r"\bit\b|data|analytics|software|technology|manpower|resource", low) is not None)
@@ -260,7 +320,7 @@ def _find_location(low, prof):
     return ", ".join(hits[:3])
 
 
-def analyze(text, url="", *, require_buyer=False):
+def analyze(text, url="", *, require_buyer=False, original_notice=False):
     """Returns a normalised signal dict plus 'analysis_mode'."""
     text = (text or "").strip()[:MAX_NOTICE_TEXT if require_buyer else 8000]
     sample = _analysis_excerpt(text)
@@ -283,7 +343,11 @@ def analyze(text, url="", *, require_buyer=False):
     out["contact_email"] = out["contact_email"].lower()
     out["roles"] = [str(x) for x in (data.get("roles") or [])][:8]
     out["skills"] = [str(x).lower() for x in (data.get("skills") or [])][:12]
-    out["deadline"] = _parse_date(str(data.get("deadline") or "")) or ""
+    stated_deadline = notice_deadline(text)
+    out["deadline"] = stated_deadline if require_buyer or original_notice else (
+        stated_deadline or _parse_date(str(data.get("deadline") or ""))
+    )
+    out["closed_notice"] = bool(CLOSED_NOTICE_RE.search(text)) or deadline_passed(out["deadline"])
     out["urgency"] = out["urgency"] if out["urgency"] in ("low", "medium", "high") else "low"
     try:
         out["confidence"] = max(0.0, min(1.0, float(data.get("confidence", 0.5))))
@@ -296,8 +360,8 @@ def analyze(text, url="", *, require_buyer=False):
         evidenced = bool(len(evidence) >= 15 and _normalized_text(evidence) in _normalized_text(text)
                           and BUYER_EVIDENCE_RE.search(evidence))
         out["supplier_page"] = is_supplier_catalog(text)
-        out["relevant"] = bool(out["relevant"] and (evidenced if mode == "ai" else buyer)
-                               and not out["supplier_page"])
+        out["relevant"] = bool(out["relevant"] and (evidenced or buyer)
+                               and not out["supplier_page"] and not out["closed_notice"])
         if mode == "rules":
             scope = re.search(
                 r"(?im)^\s*(?:scope of work|description of work|project title|subject|requirement)\s*[:\-]\s*(.{12,200})$",
@@ -309,10 +373,11 @@ def analyze(text, url="", *, require_buyer=False):
                 start = text.rfind("\n", 0, buyer.start()) + 1
                 end = text.find("\n", buyer.end())
                 out["requirement"] = text[start:end if end >= 0 else len(text)].strip()[:200]
+    if require_buyer or original_notice:
         deterministic = notice_contact(text, designated_only=True)
         verified = _verified_contact(data, text)
         contact = verified if len(verified) >= len(deterministic) else deterministic
-        out["notice_contact"] = contact if out["relevant"] else {}
+        out["notice_contact"] = contact if original_notice or out["relevant"] else {}
         for field in ("name", "title", "email"):
             out["contact_" + field] = out["notice_contact"].get(field, "")
     return out

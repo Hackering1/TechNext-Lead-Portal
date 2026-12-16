@@ -19,6 +19,7 @@ MAX_TEXT = 100_000
 _TLS = ssl.create_default_context()
 _REDIRECTS = {301, 302, 303, 307, 308}
 _NOTICE_LINK = re.compile(r"\b(?:notice|tender|bid documents?|rfp|rfq|notification|scope of work)\b", re.I)
+_AMENDMENT_LINK = re.compile(r"\b(?:addendum|corrigendum|amendment)\b", re.I)
 
 
 class _Unavailable(ValueError):
@@ -112,17 +113,31 @@ def _html_text(body, url):
     outer = soup.body or soup
     main = outer.find("main") or outer.find("article") or outer
     linked = set()
+    amendments = set()
     for link in main.find_all("a", href=True, limit=100):
         target = urljoin(url, link["href"])
         try:
             parts, host = _origin(target)
         except (ValueError, UnicodeError):
             continue
-        if (host == _origin(url)[1] and parts.path.lower().endswith(".pdf")
-                and _NOTICE_LINK.search(link.get_text(" ", strip=True) + " " + parts.path)):
+        if host != _origin(url)[1] or not parts.path.lower().endswith(".pdf"):
+            continue
+        filename = parts.path.rsplit("/", 1)[-1]
+        label = link.get_text(" ", strip=True) + " " + re.sub(r"[_-]", " ", filename)
+        if _AMENDMENT_LINK.search(label):
+            amendments.add(target)
+        elif _NOTICE_LINK.search(label):
             linked.add(target)
+    # Keep each table label with its value while preserving multi-line contact blocks.
+    for row in main.find_all("tr"):
+        cells = row.find_all(["th", "td"], recursive=False)
+        if len(cells) == 2:
+            row.replace_with(cells[0].get_text(" ", strip=True) + ": " +
+                             cells[1].get_text("\n", strip=True))
     text = main.get_text("\n", strip=True)[:MAX_TEXT]
-    return text, linked.pop() if len(linked) == 1 else ""
+    attachment = next(iter(linked)) if len(linked) == 1 else ""
+    amendment = next(iter(amendments)) if len(amendments) == 1 else ""
+    return text, attachment, amendment
 
 
 class NoticeReader:
@@ -166,11 +181,15 @@ class NoticeReader:
                     raise _Unavailable("PDF has no readable text layer")
                 return {"text": text, "url": url, "format": "pdf"}
             if mime in ("text/html", "application/xhtml+xml"):
-                text, attachment = _html_text(body, url)
-                if follow_pdf and attachment:
-                    pdf = self.read(attachment, follow_pdf=False)
+                text, attachment, amendment = _html_text(body, url)
+                if follow_pdf and (attachment or amendment):
+                    pdf = self.read(attachment or amendment, follow_pdf=False)
                     if pdf and pdf["format"] == "pdf":
-                        return pdf
+                        if attachment:
+                            pdf["text"] = (pdf["text"][:80_000] + "\n\nPublisher notice page\n" + text[:18_000])
+                            return pdf
+                        return {"text": text[:38_000] + "\n\nOfficial amendment\n" + pdf["text"][:60_000],
+                                "url": url, "format": "html", "attachment_url": pdf["url"]}
                 return {"text": text, "url": url, "format": "html"} if text else None
             if mime == "text/plain":
                 text = body.decode("utf-8", errors="replace").strip()[:MAX_TEXT]

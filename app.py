@@ -171,9 +171,11 @@ def list_signals():
     tier, st, q = request.args.get("tier", ""), request.args.get("status", "open"), request.args.get("q", "").lower()
     sql, args = "SELECT * FROM signals WHERE 1=1", []
     if st == "open":
-        sql += """ AND status IN ('new','drafted') AND NOT EXISTS (
+        sql += """ AND status IN ('new','drafted') AND (COALESCE(deadline, '')='' OR deadline>=?)
+        AND NOT EXISTS (
             SELECT 1 FROM sales_opportunities o WHERE o.signal_id=signals.id AND o.stage IN ('won','lost')
         )"""
+        args.append(pipeline.agent.opportunity_today())
     elif st != "all":
         sql += " AND status=?"
         args.append(st)

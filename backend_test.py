@@ -591,6 +591,60 @@ class HybridDiscoveryChecks(unittest.TestCase):
         self.assertFalse(result["relevant"])
         self.assertEqual(result["notice_contact"], {})
 
+    def test_notice_deadline_uses_revised_closing_date_and_rejects_historical_awards(self):
+        from agent import analyze, notice_deadline
+        notice = (
+            "Tender for the provision of public cloud services\n"
+            "Closing Date/Time: 12:00 noon on 12 January 2027\n"
+            "Revised closing date: January 20, 2027 at 12:00 PM\n"
+            "Bid opening date: January 21, 2027"
+        )
+        self.assertEqual(notice_deadline(notice), "2027-01-20")
+        self.assertEqual(notice_deadline("Closing date: December 4 2026"), "2026-12-04")
+        with patch("agent.opportunity_today", return_value="2027-01-21"):
+            result = analyze(notice, require_buyer=True, original_notice=True)
+            self.assertTrue(result["closed_notice"])
+            self.assertFalse(result["relevant"])
+        award = analyze("Contract Award Notice\nTender reference: RF-55\nPublic cloud services.", require_buyer=True)
+        self.assertTrue(award["closed_notice"])
+        self.assertFalse(award["relevant"])
+        vendor = analyze(
+            "Our services. We provide data engineering staffing. Customers are looking for data engineers. Book a demo.",
+            require_buyer=True,
+        )
+        self.assertTrue(vendor["supplier_page"])
+        self.assertFalse(vendor["relevant"])
+
+    def test_original_notice_import_exposes_contact_and_hides_expired_leads(self):
+        from app import app
+        client = app.test_client()
+        closed = store.run(
+            "INSERT INTO signals(company, status, deadline) VALUES('Old Buyer', 'new', '2026-12-04')"
+        )
+        url = "https://buyer.example.org/tenders/348"
+        html = b"""<main><h1>Tender for the provision of cloud data engineering services</h1>
+          <table><tr><td>Closing Date/Time</td><td>12:00 noon on 12 January 2027</td></tr>
+          <tr><td>Procurement contact</td><td>Priya Patel<br>Tel No: (852) 2961 8190<br>Email: bids@buyer.example.org</td></tr></table>
+          <footer>Email: website@buyer.example.org</footer></main>"""
+        import notice_reader
+        text, _, _ = notice_reader._html_text(html, url)
+        fetched = {"url": url, "text": text, "format": "html"}
+        with (patch("agent.opportunity_today", return_value="2026-12-16"),
+              patch("pipeline.public_notice_reading_enabled", return_value=True),
+              patch("notice_reader.NoticeReader.read", return_value=fetched)):
+            response = client.post("/api/signals/paste", json={"url": url, "text": "Cloud project. Email: sales@elsewhere.test"})
+            self.assertEqual(response.status_code, 200)
+            lead_id = response.get_json()["ids"][0]
+            rows = client.get("/api/signals?status=open").get_json()
+            self.assertNotIn(closed, [row["id"] for row in rows])
+            lead = next(row for row in rows if row["id"] == lead_id)
+            self.assertTrue(lead["notice_deadline_verified"])
+            self.assertEqual(lead["deadline"], "2027-01-12")
+            self.assertEqual(lead["notice_contact"], {
+                "name": "Priya Patel", "email": "bids@buyer.example.org", "phone": "(852) 2961 8190",
+            })
+            self.assertEqual(client.post(f"/api/signals/{closed}/draft").status_code, 409)
+
     def test_scan_rechecks_existing_supplier_and_reads_new_original_pdf(self):
         vendor_url = "https://supplier.example.org/it-staffing-services/"
         pdf_url = "https://agency.example.org/bids/data-migration.pdf"
