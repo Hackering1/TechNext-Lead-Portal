@@ -81,7 +81,7 @@ def public_url(url):
 
 
 # ------------------------------------------------------------------ search
-def web_search(query, freshness="pw", count=20, *, extra_snippets=False):
+def web_search(query, freshness="pw", count=20, *, extra_snippets=False, country=None):
     """Brave Search API. Returns [{title, url, snippet}]."""
     key = config.get("BRAVE_API_KEY")
     if not key:
@@ -89,6 +89,7 @@ def web_search(query, freshness="pw", count=20, *, extra_snippets=False):
     r = requests.get(
         "https://api.search.brave.com/res/v1/web/search",
         params={"q": query, "count": count, **({"freshness": freshness} if freshness else {}),
+                **({"country": country} if country in ("IN", "ALL", "US") else {}),
                 **({"extra_snippets": "true"} if extra_snippets else {})},
         headers={"X-Subscription-Token": key, "Accept": "application/json"},
         timeout=25,

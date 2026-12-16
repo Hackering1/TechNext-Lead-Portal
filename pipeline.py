@@ -635,9 +635,10 @@ def scan(max_new=60, _reserved=False):
             _log(f"{label}: {count}, {fresh} new, {relevant} qualified")
             successful_sources += 1
 
-        def search(query, label, freshness, *, count=20, fetch_pages=False, ceiling=None):
+        def search(query, label, freshness, *, count=20, fetch_pages=False, ceiling=None, country=None):
             try:
-                results = sources.web_search(query, freshness, count=count, **({"extra_snippets": True} if "LinkedIn" in label else {}))
+                results = sources.web_search(query, freshness, count=count, **({"extra_snippets": True} if "LinkedIn" in label else {}),
+                                             **({"country": country} if country else {}))
             except Exception:
                 scan_state["errors"] += 1
                 _log(label + ": search failed; check provider quota")
@@ -669,7 +670,8 @@ def scan(max_new=60, _reserved=False):
                 if done >= business_ceiling:
                     break
                 search(q["q"], q["label"], q.get("freshness", "pm"), count=15,
-                       ceiling=min(business_ceiling, done + (8 if "LinkedIn" in q["label"] else 5)))
+                       ceiling=min(business_ceiling, done + (8 if "LinkedIn" in q["label"] else 5)),
+                       country=q.get("country"))
                 store.kv_set(cursor, str(next_index))
                 scan_state["business_queries_run"] += 1
         tender_ceiling = min(done + 10, max_new)

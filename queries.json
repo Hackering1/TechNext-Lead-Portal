@@ -1,205 +1,238 @@
 [
   {
     "label": "LinkedIn IT staffing vendor invitations",
-    "q": "site:linkedin.com/posts \"staffing vendors\" (collaborate OR inviting OR onboarding)",
+    "q": "site:linkedin.com \"staffing vendors\" collaboration",
     "priority": "business",
     "freshness": "pm",
-    "core": true
+    "core": true,
+    "country": "IN"
   },
   {
     "label": "LinkedIn recruitment partner invitations",
-    "q": "site:linkedin.com/posts \"recruitment partners\" (onboarding OR inviting OR expanding)",
+    "q": "site:linkedin.com \"recruitment partners\" onboarding",
     "priority": "business",
     "freshness": "pm",
-    "core": true
+    "core": true,
+    "country": "IN"
   },
   {
     "label": "LinkedIn recurring vendor networks",
-    "q": "site:linkedin.com/posts \"vendor network\" (C2C OR \"IT staffing\")",
+    "q": "site:linkedin.com/posts \"vendor network\" C2C",
     "priority": "business",
     "freshness": "pm",
-    "core": true
+    "core": true,
+    "country": "ALL"
   },
   {
     "label": "LinkedIn vendor distribution lists",
-    "q": "site:linkedin.com/posts \"distribution list\" (C2C OR \"staffing partners\")",
+    "q": "site:linkedin.com/posts \"distribution list\" C2C",
     "priority": "business",
     "freshness": "pm",
-    "core": true
+    "core": true,
+    "country": "ALL"
   },
   {
     "label": "LinkedIn ERP project requests",
     "q": "site:linkedin.com/posts \"ERP partner\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "IT staffing buyers",
     "q": "\"looking for\" \"IT staffing partner\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "IN"
   },
   {
     "label": "LinkedIn vendor collaborations",
     "q": "site:linkedin.com/posts \"vendor collaboration\" \"staffing\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "Vendor registration",
     "q": "\"vendor onboarding\" \"staffing\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "IN"
   },
   {
     "label": "LinkedIn staffing requirements",
     "q": "site:linkedin.com/posts \"C2C\" \"requirement\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "Technology outsourcing",
     "q": "\"looking for\" \"software development partner\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn vendor empanelment",
     "q": "site:linkedin.com/posts \"vendor empanelment\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "IN"
   },
   {
     "label": "Data and BI project buyers",
     "q": "\"implementation partner\" \"Power BI\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn staffing partnerships",
     "q": "site:linkedin.com/posts \"staffing partner\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "Recruitment process outsourcing",
     "q": "\"request for proposal\" \"recruitment process outsourcing\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn vendor onboarding",
     "q": "site:linkedin.com/posts \"vendor onboarding\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "IN"
   },
   {
     "label": "ERP implementation buyers",
     "q": "\"looking for\" \"ERP partner\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn recruitment vendors",
     "q": "site:linkedin.com/posts \"recruitment vendor\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "IN"
   },
   {
     "label": "Technology vendor collaboration",
     "q": "\"vendor collaboration\" \"staffing\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn contract requirements",
     "q": "site:linkedin.com/posts \"contract staffing\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "Business application project requests",
     "q": "\"request for proposal\" \"application development\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn resource augmentation",
     "q": "site:linkedin.com/posts \"staff augmentation\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn external agency requests",
     "q": "site:linkedin.com/posts \"recruitment agencies\" \"looking for\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn C2H opportunities",
     "q": "site:linkedin.com/posts \"C2H\" \"requirement\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn RPO partnerships",
     "q": "site:linkedin.com/posts \"RPO\" \"partner\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn technology projects",
     "q": "site:linkedin.com/posts \"implementation partner\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn vendor partnership requests",
     "q": "site:linkedin.com/posts \"looking for vendor partners\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn external staffing agencies",
     "q": "site:linkedin.com/posts \"looking for recruitment partners\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "IN"
   },
   {
     "label": "LinkedIn application development requests",
     "q": "site:linkedin.com/posts \"looking for\" \"development partner\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn subcontracting vendors",
     "q": "site:linkedin.com/posts \"looking for subcontractors\" \"software\"",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn external resourcing invitations",
     "q": "site:linkedin.com/posts \"bench resources\" (vendors OR partners)",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn sourcing collaborators",
     "q": "site:linkedin.com/posts \"live requirements\" (vendors OR \"staffing partners\")",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn project delivery partners",
     "q": "site:linkedin.com/posts \"project delivery\" (seeking OR \"looking for\") partner",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "LinkedIn software services buyers",
     "q": "site:linkedin.com/posts (\"need a software\" OR \"need a development\") partner",
     "priority": "business",
-    "freshness": "pm"
+    "freshness": "pm",
+    "country": "ALL"
   },
   {
     "label": "Official buyer RFPs and tenders",

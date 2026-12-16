@@ -75,7 +75,10 @@ queries (C2C, staffing partners, vendor onboarding, recruitment agencies, RPO,
 resource augmentation and implementation partners), rotated ahead of generic
 alerts. Four high-value public-index queries cover staffing/vendor invitations,
 recruitment partner onboarding, recurring C2C networks and distribution lists.
-They use a portion of the existing query budget; other topics rotate. Explicit
+They use a portion of the existing query budget; other topics rotate.
+Business searches explicitly target India or the worldwide index, rather than
+implicitly using the search API’s US default. Domain-wide queries can return
+profile or company page results; only an actual post permalink is admitted. Explicit
 vendor invitations for recurring business are partnership prospects, not confirmed
 project orders. Public-index matches, duplicates, rejected items, non-post search
 results and newly qualified posts are shown separately from authorized feed results.

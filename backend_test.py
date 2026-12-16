@@ -1144,6 +1144,20 @@ class LinkedInLeadQualityChecks(unittest.TestCase):
             pipeline.scan()
             self.assertEqual(pipeline.scan_state["relevant"],0)
 
+    def test_brave_public_business_search_targets_india_and_worldwide(self):
+        with patch.dict(os.environ,{"BRAVE_API_KEY":"mock"}),patch("sources.requests.get") as request:
+            request.return_value.json.return_value={"web":{"results":[]}}
+            for country in ("IN","ALL"):
+                sources.web_search("vendor network", "pm", extra_snippets=True, country=country)
+                self.assertEqual(request.call_args.kwargs["params"]["country"],country)
+                self.assertEqual(request.call_args.kwargs["params"]["freshness"],"pm")
+        queries=[{"q":"vendor network","label":"LinkedIn buyer","priority":"business","country":"IN"},
+                 {"q":"partner request","label":"Worldwide buyer","priority":"business","country":"ALL"}]
+        with patch.dict(os.environ,{"BRAVE_API_KEY":"mock","BUSINESS_QUERIES_PER_SCAN":"2","DOMAIN_AUTO_DISCOVERY":"0"}), \
+             patch("config.queries",return_value=queries),patch("sources.web_search",return_value=[]) as search:
+            pipeline.scan()
+            self.assertEqual([call.kwargs["country"] for call in search.call_args_list],["IN","ALL"])
+
     def test_core_vendor_queries_and_rotating_topics_share_budget(self):
         queries=[{"q":str(i),"label":"LinkedIn Core "+str(i),"core":True,"priority":"business"} for i in range(3)]
         queries += [{"q":str(i),"label":"Business "+str(i),"priority":"business"} for i in range(3,7)]
