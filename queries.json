@@ -6,6 +6,12 @@
     "freshness": "pm"
   },
   {
+    "label": "India IT staffing and analytics procurements",
+    "priority": "official",
+    "q": "(site:gem.gov.in OR site:eprocure.gov.in OR site:etenders.gov.in OR site:doitc.rajasthan.gov.in OR site:tender.telangana.gov.in) (\"IT manpower\" OR \"software development manpower\" OR \"data analytics unit\" OR \"technical staffing\")",
+    "freshness": "pm"
+  },
+  {
     "label": "LinkedIn staffing requirements",
     "q": "site:linkedin.com/posts (\"urgent requirement\" OR \"hiring\" OR \"looking for\") (\"data engineer\" OR \"BI developer\" OR \"data analyst\" OR \"Power BI\" OR \"Qlik\") (\"C2C\" OR \"contract\" OR \"vendor\" OR \"staffing\")",
     "freshness": "pw"
@@ -27,12 +33,8 @@
   },
   {
     "label": "Tenders and RFPs",
+    "priority": "official",
     "q": "(RFP OR RFQ OR tender) (\"data warehouse\" OR \"business intelligence\" OR \"data analytics\" OR \"data engineering\") (\"last date\" OR \"bid closing\" OR \"submission deadline\")",
-    "freshness": "pm"
-  },
-  {
-    "label": "Public sector tenders",
-    "q": "(site:gem.gov.in OR site:eprocure.gov.in OR site:etenders.gov.in) (\"data analytics\" OR \"business intelligence\" OR \"manpower\" IT)",
     "freshness": "pm"
   }
 ]

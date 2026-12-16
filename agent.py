@@ -29,12 +29,12 @@ NOTICE_CONTACT_RE = re.compile(
     r"(?im)(?:^|(?<=[.;])\s+)[ \t]*(?:(?:primary|project|tender|bid|procurement|recruitment)\s+)?"
     r"(?:contact(?:\s+(?:person|officer|name|details))?|name of (?:the )?(?:contact person|tender inviting authority)"
     r"|(?:for )?(?:technical|tender|procurement|bid|project) (?:queries|enquiries)"
-    r"|correspondence details)"
+    r"|correspondence details|for further information contact)"
     r"(?:[ \t]*[:\-]\s*|[ \t]*\r?\n[ \t]*)(?=\S)"
 )
-NOTICE_EMAIL_RE = re.compile(r"(?i)\b(?:e-?mail|send (?:applications|proposals|bids|profiles) to)\s*[:\-]?\s*")
+NOTICE_EMAIL_RE = re.compile(r"(?i)\b(?:e-?mail(?:\s+address)?|send (?:applications|proposals|bids|profiles) to)\s*[:\-]?\s*")
 NOTICE_PHONE_RE = re.compile(
-    r"(?i)\b(?:phone|tel(?:ephone)?\.?|mobile)\s*(?:no\.?|number)?\s*[:\-]?\s*"
+    r"(?i)\b(?:(?:phone|tel(?:ephone)?\.?|mobile)\s*(?:no\.?|number)?|contact\s+(?:no\.?|number))\s*[:\-]?\s*"
     r"((?:\+?\d|\(\d)[\d(). \t\-]{5,24}\d)(?![\d/-])"
 )
 NOTICE_TITLE_RE = re.compile(r"(?im)(?:^|[;,])\s*(?:title|designation|position|role)\s*:\s*([^;\n,]{2,90})")
@@ -45,19 +45,22 @@ CONTACT_END_RE = re.compile(
 DEADLINE_LABEL = (
     r"(?:bid\s+end\s+(?:date|time)|(?:bid|proposal|tender|application)\s+(?:submission\s+)?"
     r"(?:deadline|closing\s+date|closes?)|last\s+date(?:\s+(?:and|&)\s+time)?"
-    r"(?:\s+for\s+(?:submission|receipt)(?:\s+of\s+(?:bids|tenders|proposals))?)?"
-    r"|closing\s+date(?:\s*/\s*time|\s+and\s+time)?|submission\s+deadline|deadline|due\s+date)"
+    r"(?:\s+(?:for|of)\s+(?:submission|receipt)(?:\s+of\s+(?:bids|tenders|proposals))?)?"
+    r"|EOI\s+response\s+period\s+clos(?:e|es)|closing\s+date(?:\s*/\s*time|\s+and\s+time)?"
+    r"|submission\s+deadline|deadline|due\s+date)"
 )
 DATE_VALUE = (
     r"\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|"
     r"\d{1,2}[ \t-]+[A-Za-z]{3,9}[ \t,-]+\d{4}|[A-Za-z]{3,9}[ \t]+\d{1,2},?[ \t]+\d{4}"
 )
-TIME_VALUE = r"(?:\d{1,2}[:.]\d{2}(?:\s*(?:a\.?m\.?|p\.?m\.?|noon))?|noon|midnight)"
+TIME_VALUE = (r"(?:\d{1,2}[:.]\d{2}(?:\s*(?:a\.?m\.?|p\.?m\.?|noon))?|noon|midnight)"
+              r"(?:\s+(?:AEST|AEDT|HKT|IST|UTC|GMT|EST|EDT|CST|CDT|PST|PDT))?")
+WEEKDAY = r"(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\s+)?"
 DEADLINE_RE = re.compile(
     rf"\b(?P<extension>(?:revised|extended|new)\s+)?{DEADLINE_LABEL}\b"
     rf"(?:\s+(?:has\s+been\s+)?(?P<post_extension>extended|revised)\s+to)?"
     rf"[ \t:\u2013\u2014-]*(?:\s*(?:is|at|on|by|of)\b[ \t]*)?"
-    rf"\s*(?:{TIME_VALUE}\s*(?:on\s+|,\s*)?)?(?P<date>{DATE_VALUE})\b",
+    rf"\s*(?:{TIME_VALUE}\s*(?:on\s+|,\s*)?)?{WEEKDAY}(?P<date>{DATE_VALUE})\b",
     re.I,
 )
 SUBMISSION_SECTION_RE = re.compile(
@@ -65,7 +68,7 @@ SUBMISSION_SECTION_RE = re.compile(
     r"[ \t]*:?"
 )
 SUBMISSION_CUTOFF_RE = re.compile(
-    rf"\b(?:before|no later than|by)\s+{TIME_VALUE}\s+(?:on\s+)?(?P<date>{DATE_VALUE})\b", re.I,
+    rf"\b(?:before|no later than|by)\s+{TIME_VALUE}\s+(?:on\s+)?{WEEKDAY}(?P<date>{DATE_VALUE})\b", re.I,
 )
 CLOSED_NOTICE_RE = re.compile(
     r"(?im)^[ \t]*(?:(?:(?:tender|bid|procurement|opportunity)\s+)?status\s*:?\s*"

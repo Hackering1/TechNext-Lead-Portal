@@ -408,6 +408,29 @@ class HybridDiscoveryChecks(unittest.TestCase):
             self.assertEqual(pipeline.discover_domain(sid)['status'],'review')
             self.assertEqual(store.one('SELECT domain FROM signals WHERE id=?',(sid,))['domain'],'')
 
+    def test_matching_a_website_keeps_the_published_project_contact(self):
+        contact = {'name': 'Procurement team', 'email': 'rfp@buyer.org', 'phone': '+1 202 555 0104'}
+        import json
+        sid = store.run(
+            "INSERT INTO signals(company, status, contact_name, contact_email, notice) VALUES(?, 'new', ?, ?, ?)",
+            ("Buyer Analytics", contact['name'], contact['email'], json.dumps({'format': 'html', 'contact': contact})),
+        )
+        with (patch.dict(os.environ, {'BRAVE_API_KEY': 'mock'}),
+              patch('domain_discovery.lookup', return_value=[{'domain': 'buyer.org', 'confidence': 'high'}]),
+              patch('sources.apollo_find_people') as people, patch.dict(pipeline.scan_state)):
+            pipeline._begin_scan()
+            pipeline._match_open_lead_websites(1)
+            self.assertEqual(pipeline.find_contact(sid), contact['name'])
+            people.assert_not_called()
+        lead = pipeline.signal_view(store.one('SELECT * FROM signals WHERE id=?', (sid,)))
+        self.assertEqual(lead['domain'], 'buyer.org')
+        self.assertEqual(lead['contact_email'], contact['email'])
+        self.assertEqual(lead['notice_contact'], contact)
+        from app import app
+        exported = app.test_client().get('/api/export/leads.csv').get_data(as_text=True)
+        self.assertIn('notice_contact_phone', exported)
+        self.assertIn(contact['phone'], exported)
+
     def test_website_evidence_can_span_snippet_and_homepage_title(self):
         import domain_discovery
         results = [
@@ -601,6 +624,8 @@ class HybridDiscoveryChecks(unittest.TestCase):
         )
         self.assertEqual(notice_deadline(notice), "2027-01-20")
         self.assertEqual(notice_deadline("Closing date: December 4 2026"), "2026-12-04")
+        self.assertEqual(notice_deadline("EOI response period close: 5:00 pm AEST Friday 18 December 2026"), "2026-12-18")
+        self.assertEqual(notice_deadline("Last Date Of Submission: 01/01/2027 15:00"), "2027-01-01")
         self.assertEqual(notice_deadline(
             "Submission of Tender and Closing Date: Enclose the completed tender in an envelope and place it in "
             "the tender box at the designated address before 12.00 noon on 8 January 2027."
@@ -624,6 +649,18 @@ class HybridDiscoveryChecks(unittest.TestCase):
         search = next(query for query in queries if query.get("priority") == "official")
         self.assertIn('"closing date"', search["q"])
         self.assertIn("site:digitalpolicy.gov.hk", search["q"])
+
+    def test_pasted_tender_id_cannot_be_replaced_by_a_generic_search_page(self):
+        url = "https://buyer.example.org/tender-search"
+        summary = ("Company: Buyer Analytics\nTender ID: 751605\nRequest for proposals: cloud data engineering.\n"
+                   "Tender contact: Priya Patel\nEmail: tenders@buyer.example.org\nPhone: +91 98765 43210")
+        generic = {"url": url, "text": "Public tender search. Email: website@buyer.example.org", "format": "html"}
+        with (patch("pipeline.public_notice_reading_enabled", return_value=True),
+              patch("notice_reader.NoticeReader.read", return_value=generic)):
+            lead_id, = pipeline.ingest_paste(summary, url)
+        lead = pipeline.signal_view(store.one("SELECT * FROM signals WHERE id=?", (lead_id,)))
+        self.assertEqual(lead["notice_format"], "pasted")
+        self.assertEqual(lead["notice_contact"]["email"], "tenders@buyer.example.org")
 
     def test_original_notice_import_exposes_contact_and_hides_expired_leads(self):
         from app import app

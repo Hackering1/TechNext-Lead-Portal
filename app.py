@@ -405,14 +405,20 @@ def audit_list(): return jsonify(store.rows('SELECT * FROM audit ORDER BY id DES
 @auth
 def export_leads():
     fields=['id','company','domain','requirement','signal_type','contact_name','contact_title','contact_email','score','tier','url','status']
+    notice_fields=['original_notice_url','notice_contact_name','notice_contact_office','notice_contact_title',
+                   'notice_contact_email','notice_contact_phone']
     sales_fields=['sales_stage','sales_owner','next_action','follow_up_on','currency',
                   'estimated_deal_value','won_contract_value','closed_on','outcome_note']
-    buf=io.StringIO(); writer=csv.DictWriter(buf,fieldnames=fields+sales_fields); writer.writeheader()
+    buf=io.StringIO(); writer=csv.DictWriter(buf,fieldnames=fields+notice_fields+sales_fields); writer.writeheader()
     for row in store.rows('SELECT '+','.join('s.'+field for field in fields)+"""
-        , o.stage AS sales_stage, o.owner AS sales_owner, o.next_action, o.follow_up_on,
+        , s.source, s.raw_text, s.notice, o.stage AS sales_stage, o.owner AS sales_owner, o.next_action, o.follow_up_on,
           o.currency, o.estimate_minor, o.won_minor, o.closed_on, o.outcome_note
         FROM signals s LEFT JOIN sales_opportunities o ON o.signal_id=s.id ORDER BY s.score DESC
     """):
+        evidence = pipeline.signal_view({key: row.pop(key) for key in ('source','raw_text','notice')} | {'url': row['url']})
+        row['original_notice_url'] = evidence['notice_url']
+        for field in ('name','office','title','email','phone'):
+            row['notice_contact_' + field] = evidence['notice_contact'].get(field, '')
         row['estimated_deal_value'] = sales.amount_text(row.pop('estimate_minor'), row['currency'])
         row['won_contract_value'] = sales.amount_text(row.pop('won_minor'), row['currency'])
         writer.writerow({k:("'"+v if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@','\t','\r')) else v) for k,v in row.items()})
