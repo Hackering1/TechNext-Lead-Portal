@@ -1,4 +1,5 @@
 """Read open procurement notices from first-party public feeds and listings."""
+import http.client
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,8 @@ import config
 import domain_discovery
 
 DPO_FEED = "https://www.digitalpolicy.gov.hk/open_data/tender/en/index.data.json"
+DPO_PATH = "/en/our_work/digital_infrastructure/business_window/tender_eoi_rfp/"
+DPO_LIST = "https://www.digitalpolicy.gov.hk" + DPO_PATH
 RAJASTHAN_LIST = "https://doitc.rajasthan.gov.in/"
 UK_FEED = "https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages"
 DPO_LABEL = "Hong Kong Digital Policy Office"
@@ -66,9 +69,27 @@ def _official_link(url, host, path_prefix):
 
 
 def _hk_links(reader):
+    try:
+        items = _read_json(reader, DPO_FEED, 128_000)["eoi-rfi-rfp"]
+        if not isinstance(items, list):
+            raise ValueError("Unexpected Hong Kong tender index")
+    except (KeyError, ValueError, OSError, http.client.HTTPException):
+        from bs4 import BeautifulSoup
+
+        final, headers, body = reader.public_response(DPO_LIST, 512_000)
+        if not _official_link(final, "www.digitalpolicy.gov.hk", DPO_PATH) or "html" not in headers.get("content-type", "").lower():
+            raise ValueError("Unexpected Hong Kong tender listing")
+        soup = BeautifulSoup(body, "html.parser")
+        for link in soup.select('a[href*="tender_"]', limit=90):
+            title = link.get_text(" ", strip=True)
+            url = urljoin(final, link["href"])
+            if PROJECT_TERMS.search(title) and _official_link(url, "www.digitalpolicy.gov.hk", DPO_PATH + "tender_"):
+                yield title, url
+        return
+
     # The publisher supplies both complete records and single-field objects in one array.
     current_title = ""
-    for item in _read_json(reader, DPO_FEED, 128_000).get("eoi-rfi-rfp", [])[:90]:
+    for item in items[:90]:
         if not isinstance(item, dict):
             continue
         if item.get("topic"):
@@ -76,7 +97,7 @@ def _hk_links(reader):
         if item.get("resource"):
             url = str(item["resource"])
             if current_title and PROJECT_TERMS.search(current_title) and _official_link(
-                    url, "www.digitalpolicy.gov.hk", "/en/our_work/digital_infrastructure/business_window/tender_eoi_rfp/tender_"):
+                    url, "www.digitalpolicy.gov.hk", DPO_PATH + "tender_"):
                 yield current_title, url
             current_title = ""
 
@@ -88,7 +109,7 @@ def _rajasthan_links(reader, now):
     if not _official_link(final, "doitc.rajasthan.gov.in", "/") or "html" not in headers.get("content-type", "").lower():
         raise ValueError("Unexpected Rajasthan listing response")
     soup = BeautifulSoup(body, "html.parser")
-    for link in soup.find_all("a", href=True, limit=350):
+    for link in soup.select('a[href*="TenderDetails.aspx" i]', limit=80):
         title = " ".join(link.stripped_strings)
         url = urljoin(final, link["href"])
         date = RAJASTHAN_CLOSING.search(title)

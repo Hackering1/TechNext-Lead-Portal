@@ -6,14 +6,13 @@ export function ModeBanner({status, connection, mock}) {
     <div><strong>MOCK MODE</strong><span> · No messages can be sent.</span></div>
   </div>;
 
-  const known = !!status && connection === 'ready';
-  if (known && status.dry_run) return null;
+  if (status && connection === 'ready') return null;
 
-  return <div className={`mode-banner mode-${known ? 'live' : 'unknown'}`} role="status">
-    <Icon name={known ? 'shield' : 'alert'} size={19}/>
+  return <div className="mode-banner mode-unknown" role="status">
+    <Icon name="alert" size={19}/>
     <div>
-      <strong>{known ? 'LIVE MODE' : 'MODE UNVERIFIED'}</strong>
-      <span>{known ? ' · Approved messages may be sent to real recipients.' : ' · Actions that send must remain blocked.'}</span>
+      <strong>MODE UNVERIFIED</strong>
+      <span> · Actions that send must remain blocked.</span>
     </div>
   </div>;
 }

@@ -108,7 +108,13 @@ def _html_text(body, url):
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(body, "html.parser")
-    for tag in soup.select("script, style, noscript, template, nav, header, footer, aside, form"):
+    # ASP.NET Web Forms can wrap the whole notice in a form for page state.
+    for form in soup.find_all("form"):
+        if form.find("input", attrs={"name": "__VIEWSTATE"}):
+            form.unwrap()
+        else:
+            form.decompose()
+    for tag in soup.select("script, style, noscript, template, nav, header, footer, aside, input"):
         tag.decompose()
     outer = soup.body or soup
     main = outer.find("main") or outer.find("article") or outer
@@ -132,7 +138,7 @@ def _html_text(body, url):
     for row in main.find_all("tr"):
         cells = row.find_all(["th", "td"], recursive=False)
         if len(cells) >= 2 and not any(cell.get_text(strip=True) for cell in cells[2:]):
-            row.replace_with(cells[0].get_text(" ", strip=True) + ": " +
+            row.replace_with(cells[0].get_text(" ", strip=True).rstrip(":") + ": " +
                              cells[1].get_text("\n", strip=True))
     text = main.get_text("\n", strip=True)[:MAX_TEXT]
     attachment = next(iter(linked)) if len(linked) == 1 else ""
