@@ -106,6 +106,10 @@ def ingest_paste(text, url=""):
         if store.signal_exists(source_url, part.strip(), store.make_key(source_url, part.strip())):
             continue
         notice = notice_reader.NoticeReader().read(source_url) if source_url and public_notice_reading_enabled() else None
+        tender_id = re.search(r"\btender\s+id\s*[:#-]?\s*(\d{5,})\b", part, re.I)
+        if notice and tender_id and not re.search(rf"\b{tender_id[1]}\b", notice["text"]):
+            # A public search page can load without the selected tender.
+            notice = None
         sid = ingest(part, source_url, "paste", True, notice=notice)
         if sid:
             ids.append(sid)

@@ -650,6 +650,18 @@ class HybridDiscoveryChecks(unittest.TestCase):
         self.assertIn('"closing date"', search["q"])
         self.assertIn("site:digitalpolicy.gov.hk", search["q"])
 
+    def test_pasted_tender_id_cannot_be_replaced_by_a_generic_search_page(self):
+        url = "https://buyer.example.org/tender-search"
+        summary = ("Company: Buyer Analytics\nTender ID: 751605\nRequest for proposals: cloud data engineering.\n"
+                   "Tender contact: Priya Patel\nEmail: tenders@buyer.example.org\nPhone: +91 98765 43210")
+        generic = {"url": url, "text": "Public tender search. Email: website@buyer.example.org", "format": "html"}
+        with (patch("pipeline.public_notice_reading_enabled", return_value=True),
+              patch("notice_reader.NoticeReader.read", return_value=generic)):
+            lead_id, = pipeline.ingest_paste(summary, url)
+        lead = pipeline.signal_view(store.one("SELECT * FROM signals WHERE id=?", (lead_id,)))
+        self.assertEqual(lead["notice_format"], "pasted")
+        self.assertEqual(lead["notice_contact"]["email"], "tenders@buyer.example.org")
+
     def test_original_notice_import_exposes_contact_and_hides_expired_leads(self):
         from app import app
         client = app.test_client()
