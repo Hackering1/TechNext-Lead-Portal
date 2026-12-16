@@ -206,12 +206,10 @@ def _match_open_lead_websites(budget):
         SELECT id FROM signals AS s WHERE status='new'
           AND TRIM(COALESCE(company, '')) <> ''
           AND TRIM(COALESCE(domain, '')) = ''
-          AND TRIM(COALESCE(contact_email, '')) = ''
-          AND TRIM(COALESCE(contact_name, '')) = ''
-          AND TRIM(COALESCE(contact_title, '')) = ''
+          AND (COALESCE(deadline, '')='' OR deadline>=?)
           AND NOT EXISTS (SELECT 1 FROM drafts WHERE signal_id=s.id)
         ORDER BY CASE WHEN id > ? THEN 0 ELSE 1 END, id LIMIT ?
-    """, (after_id, budget))
+    """, (agent.opportunity_today(), after_id, budget))
     for row in candidates:
         sid = row["id"]
         scan_state["domain_lookups"] += 1
@@ -233,7 +231,7 @@ def _match_open_lead_websites(budget):
 
 
 def discover_domain(signal_id, actor="operator"):
-    """Save a unique high match only for an unchanged, open lead without contacts/drafts."""
+    """Save a unique high match for an unchanged, open lead without drafts."""
     row = store.one("SELECT * FROM signals WHERE id=?", (signal_id,))
     if not row:
         raise LookupError("Signal not found")
@@ -257,7 +255,8 @@ def discover_domain(signal_id, actor="operator"):
             # No identity overwrite and no alteration of contacts or existing drafts.
             current = c.execute("SELECT * FROM signals WHERE id=?", (signal_id,)).fetchone()
             if (current and current["company"] == row["company"] and current["status"] == "new"
-                    and not any((current[k] or "").strip() for k in ("domain","contact_email","contact_name","contact_title"))
+                    and not (current["domain"] or "").strip()
+                    and not agent.deadline_passed(current["deadline"])
                     and not c.execute("SELECT 1 FROM drafts WHERE signal_id=?", (signal_id,)).fetchone()):
                 c.execute("UPDATE signals SET domain=? WHERE id=?", (domain,signal_id))
                 evidence = f"official directory {verified['evidence_url']}" if verified else "high-confidence search match"
@@ -330,8 +329,8 @@ def scan(max_new=60, _reserved=False):
         rss_limit = max(1, max_new // 2) if have_brave else max_new
         queries = config.queries() if have_brave else []
         for q in queries:
-            if q.get("priority") == "official" and done < min(8, max_new):
-                search(q["q"], q["label"], q.get("freshness", "pm"), count=8, ceiling=min(8, max_new))
+            if q.get("priority") == "official" and done < min(10, max_new):
+                search(q["q"], q["label"], q.get("freshness", "pm"), count=6, ceiling=min(done + 5, 10, max_new))
         rss_limit = min(max_new, done + rss_limit)
         for label, url in rss_discovery.configured():
             if done >= rss_limit:
@@ -419,6 +418,10 @@ def find_contact(signal_id):
     row = store.one("SELECT * FROM signals WHERE id=?", (signal_id,))
     if not row:
         raise ValueError("Signal not found")
+    notice = signal_view(row)
+    published = notice["notice_contact"]
+    if notice["notice_format"] in ("html", "pdf", "text") and published.get("email"):
+        return row["contact_name"] or published.get("name") or published.get("office") or published["email"]
     if not (row["domain"] or "").strip():
         # Search only on demand, before any Apollo lookup. Do not silently assign
         # an unverified identity or modify a lead that may have existing drafts.
