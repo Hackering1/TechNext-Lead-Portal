@@ -87,15 +87,43 @@ def listing_url(value):
     return board, urlunsplit(("https", host, path, query, ""))
 
 
-def _company(title, text, board, job):
+def _slug(value):
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+
+
+def naukri_company(title, url):
+    # Naukri can put the city before or after the employer in its indexed title.
+    # The listing slug puts the named employer directly after the role.
+    parts = re.split(r"\s+[-–—]\s+", title)
+    role = _slug(parts[0])
+    listing = urlsplit(url).path.removeprefix("/job-listings-")
+    if not role or not listing.startswith(role + "-"):
+        return ""
+    remainder = listing[len(role) + 1:]
+    listing_without_experience = re.split(r"-\d+-to-\d+-years(?:-|$)", remainder, maxsplit=1)[0]
+    for location in parts[1:]:
+        suffix = "-" + _slug(location)
+        if not listing_without_experience.endswith(suffix):
+            continue
+        without_location = listing_without_experience[:-len(suffix)]
+        matches = [part.strip() for part in parts[1:] if part != location and _slug(part)
+                   and (without_location == _slug(part) or without_location.endswith("-" + _slug(part)))]
+        if matches:
+            return max(matches, key=len)
+    candidates = [part.strip() for part in parts[1:] if _slug(part) and remainder.startswith(_slug(part) + "-")]
+    return max(candidates, key=len, default="")
+
+
+def _company(title, text, board, job, url):
+    employer = naukri_company(title, url) if board == "Naukri" else ""
     match = EMPLOYER.search(text)
-    if match:
+    if employer:
+        name = employer
+    elif match and (board != "Naukri" or match[1]):
         name = (match[1] or match[2]).strip()
     elif job and (match := re.search(r"\bJob (?:for .{2,100} )?at (.{2,85}?)(?: in |,|\s*\||$)", title, re.I)):
         name = match[1].strip()
     elif job and (match := re.match(r"(.{2,85}?) hiring .{3,}", title, re.I)):
-        name = match[1].strip()
-    elif board == "Naukri" and (match := re.match(r".+?\s+-\s+(.+?)\s+-\s+[^-]+", title)):
         name = match[1].strip()
     elif board == "Indeed" and (match := re.search(
             r"(?:^|[.…]\s+)([A-Z][\w&' -]{2,70}\s(?:Ltd\.?|LLP|Inc\.?|Limited|Pvt\.?\s+Ltd\.?))"
@@ -131,7 +159,7 @@ def qualify(result):
     hiring = HIRING.search(snippet) or HIRING.search(title)
     if not (partner or job or hiring):
         return None
-    company = _company(title, text, board, job)
+    company = _company(title, text, board, job, url)
     if not company and not partner:
         return None
     if partner or not job:

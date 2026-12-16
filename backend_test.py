@@ -423,6 +423,17 @@ class HybridDiscoveryChecks(unittest.TestCase):
         }
         self.assertEqual(qualify(timestamped)[3]["company"], "Example Services LLP")
         self.assertEqual(qualify(timestamped)[3]["requirement"], "Customer Support Executive")
+        located = {
+            "url": "https://www.naukri.com/job-listings-qa-executive-example-tech-solutions-pune-1-to-4-years-1234",
+            "title": "QA Executive - Pune - Example Tech Solutions - 1 to 4 years of experience",
+            "snippet": "Software quality assurance opening. Our growing company is hiring.",
+        }
+        self.assertEqual(qualify(located)[3]["company"], "Example Tech Solutions")
+        self.assertEqual(qualify({
+            "url": "https://www.naukri.com/job-listings-team-lead-international-voice-example-bpo-pune-7-to-12-years-1234",
+            "title": "Team Lead - International Voice - Pune - Example BPO - 7 to 12 years of experience",
+            "snippet": "Contact centre operations.",
+        })[3]["company"], "Example BPO")
 
     def setUp(self):
         store.init()

@@ -443,11 +443,16 @@ def scan(max_new=60, _reserved=False):
                 scan_state["relevant"] += fresh
                 _log(f"{label}: {len(results)} search results, {fresh} new leads, {partners} partner requests")
             for lead in store.rows(
-                "SELECT id, company, requirement FROM signals WHERE source='foundit' "
+                "SELECT id, source, url, company, requirement, raw_text FROM signals WHERE source IN ('foundit','Naukri') "
                 "AND status='new' AND analysis_mode='rules' AND signal_type='staffing_requirement' ORDER BY id DESC LIMIT 100"
             ):
-                company = hiring_discovery.TIMESTAMP_PREFIX.sub("", lead["company"] or "")
-                requirement = hiring_discovery.role_title(lead["requirement"] or "")
+                if lead["source"] == "foundit":
+                    company = hiring_discovery.TIMESTAMP_PREFIX.sub("", lead["company"] or "")
+                    requirement = hiring_discovery.role_title(lead["requirement"] or "")
+                else:
+                    title = (lead["raw_text"] or "").partition("\n")[0]
+                    company = hiring_discovery.naukri_company(title, lead["url"] or "")
+                    requirement = lead["requirement"]
                 if company and company != lead["company"]:
                     store.run("UPDATE signals SET company=?, requirement=? WHERE id=? AND company=? AND requirement=?",
                               (company, requirement, lead["id"], lead["company"], lead["requirement"]))
