@@ -161,6 +161,7 @@ def status():
         integration_checks=diagnostics.status(),
         scan=pipeline.scan_state, rss=rss_discovery.status(),
         domain_auto=bool(pipeline.domain_lookup_budget()),
+        official_sources=list(pipeline.official_tenders.SOURCE_LABELS) if pipeline.official_tenders.enabled() else [],
     )
 
 
@@ -184,6 +185,8 @@ def list_signals():
         args.append(tier)
     sql += " ORDER BY score DESC, id DESC LIMIT 300"
     out = [pipeline.signal_view(r) for r in store.rows(sql, args)]
+    if st == "open":
+        out = [lead for lead in out if not lead["notice_closed"]]
     if q:
         out = [s for s in out if q in " ".join(str(s.get(k, "")) for k in ("company", "requirement", "location", "contact_name", "type_label")).lower()]
     drafts = {d["signal_id"]: d["id"] for d in store.rows("SELECT id, signal_id FROM drafts WHERE status IN ('pending','approved')")}
@@ -244,8 +247,8 @@ def paste():
 @app.post("/api/scan")
 @auth
 def start_scan():
-    if not config.get("BRAVE_API_KEY") and not rss_discovery.configured():
-        return bad("Configure Brave Search or Google Alerts feeds first.")
+    if not config.get("BRAVE_API_KEY") and not rss_discovery.configured() and not pipeline.official_tenders.enabled():
+        return bad("Enable an official tender source, Brave Search or Google Alerts first.")
     return jsonify(started=pipeline.scan_in_background())
 
 

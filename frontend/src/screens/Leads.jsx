@@ -50,7 +50,7 @@ function LeadDetail({lead,portal,onClose,onRefresh}){
       {skills.length>0&&<p><strong>Skills</strong> · {skills.join(', ')}</p>}
       {lead.deadline&&<p><strong>Deadline</strong> · {lead.deadline}{!lead.notice_deadline_verified&&' · Check original notice'}</p>}
       {original.url?<a className="text-link" href={original.url} target="_blank" rel="noopener noreferrer">Open original {lead.notice_format==='pdf'?'PDF':'notice'} on {original.name} ↗</a>:<p className="muted">{source.name}</p>}
-      {lead.notice_format&&<p className="muted">{({pdf:'Read from the original PDF',html:'Read from the original page',text:'Read from the original notice',excerpt:'Based on the search excerpt',pasted:'Based on the imported text'})[lead.notice_format]}</p>}
+      {lead.notice_format&&<p className="muted">{({pdf:'Read from the original PDF',html:'Read from the original page',text:'Read from the original notice',feed:'Published by the official tender service',excerpt:'Based on the search excerpt',pasted:'Based on the imported text'})[lead.notice_format]}</p>}
       {attachment.url&&<a className="text-link" href={attachment.url} target="_blank" rel="noopener noreferrer">Open official amendment ↗</a>}
     </section>
     <section className="domain-workspace">

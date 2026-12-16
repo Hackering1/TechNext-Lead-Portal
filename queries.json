@@ -12,6 +12,11 @@
     "freshness": "pm"
   },
   {
+    "label": "BPO, staffing and telecom buyer tenders",
+    "q": "(RFP OR RFQ OR tender) (\"business process outsourcing\" OR \"contact centre services\" OR \"manpower outsourcing\" OR \"staff augmentation\" OR \"telecommunications services\" OR \"network operations\" OR \"leased line services\") (\"closing date\" OR \"last date\" OR \"submission deadline\")",
+    "freshness": "pm"
+  },
+  {
     "label": "LinkedIn staffing requirements",
     "q": "site:linkedin.com/posts (\"urgent requirement\" OR \"hiring\" OR \"looking for\") (\"data engineer\" OR \"BI developer\" OR \"data analyst\" OR \"Power BI\" OR \"Qlik\") (\"C2C\" OR \"contract\" OR \"vendor\" OR \"staffing\")",
     "freshness": "pw"

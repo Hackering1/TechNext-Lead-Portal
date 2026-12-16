@@ -1,13 +1,17 @@
 """Glue: turns raw text into scored signals, runs scans, finds contacts, creates drafts."""
+import http.client
 import json
 import re
 import threading
 import time
+from datetime import datetime, timezone
+from itertools import islice
 
 import agent
 import config
 import domain_discovery
 import notice_reader
+import official_tenders
 import rss_discovery
 import sources
 import store
@@ -38,7 +42,9 @@ def signal_view(row):
     r["notice_format"] = metadata.get("format", "pasted" if r.get("source") == "paste" else "excerpt")
     r["notice_url"] = metadata.get("url") or r.get("url")
     r["notice_attachment_url"] = metadata.get("attachment_url") or ""
-    r["notice_closed"] = bool(metadata.get("closed")) or agent.deadline_passed(r.get("deadline"))
+    close_at = official_tenders.parse_instant(metadata.get("closes_at"))
+    r["notice_closed"] = (bool(metadata.get("closed")) or agent.deadline_passed(r.get("deadline"))
+                          or bool(close_at and close_at <= datetime.now(timezone.utc)))
     r["notice_deadline_verified"] = bool(metadata.get("deadline_verified"))
     if r.get("source") and r["source"] != "paste" and raw:
         r["notice_title"] = raw.split("\n", 1)[0].strip()[:300]
@@ -114,6 +120,55 @@ def ingest_paste(text, url=""):
         if sid:
             ids.append(sid)
     return ids
+
+
+def _save_official_notice(source, item):
+    url = item["url"]
+    url_key = store.make_key(url, "")
+    key = store.make_key("", item["identity"]) if item.get("identity") else url_key
+    contact = item["contact"]
+    notice = item["notice"]
+    analysis = agent.rules_extract("Tender notice: " + item["title"] + "\n" + item["requirement"])
+    if analysis["signal_type"] not in ("project_work", "vendor_empanelment"):
+        analysis["signal_type"] = "project_work"
+    analysis.update(company=item["company"], domain=item["domain"], requirement=item["requirement"],
+                    deadline=item["deadline"], contact_name=contact.get("name", ""),
+                    contact_title=contact.get("title", ""), contact_email=contact.get("email", ""),
+                    confidence=0.9)
+    metadata = json.loads(_notice_metadata(notice, {
+        "notice_contact": contact, "deadline": item["deadline"],
+    }))
+    if item.get("closes_at"):
+        metadata["closes_at"] = item["closes_at"].astimezone(timezone.utc).isoformat()
+    saved_metadata = json.dumps(metadata)
+    with store.transaction() as c:
+        old = c.execute("SELECT * FROM signals WHERE key IN (?,?) OR url=? ORDER BY id LIMIT 1",
+                        (key, url_key, url)).fetchone()
+        if old:
+            if old["status"] not in ("new", "drafted"):
+                return "unchanged"
+            if (old["notice"] == saved_metadata and old["deadline"] == item["deadline"]
+                    and (old["domain"] or "") == (old["domain"] or item["domain"])):
+                return "unchanged"
+            c.execute("""UPDATE signals SET notice=?, deadline=?, domain=COALESCE(NULLIF(domain,''),?),
+                         contact_name=COALESCE(NULLIF(contact_name,''),?),
+                         contact_title=COALESCE(NULLIF(contact_title,''),?),
+                         contact_email=COALESCE(NULLIF(contact_email,''),?) WHERE id=?""",
+                      (saved_metadata, item["deadline"], item["domain"], analysis["contact_name"],
+                       analysis["contact_title"], analysis["contact_email"], old["id"]))
+            store.audit(c, "discovery", "official_notice_refreshed", detail=f"Lead #{old['id']}: {source}")
+            return "updated"
+        total, tier, breakdown = agent.score(analysis)
+        result = c.execute("""INSERT INTO signals(key,source,url,raw_text,found_at,status,signal_type,company,
+                           domain,requirement,roles,skills,location,contact_name,contact_title,contact_email,
+                           deadline,urgency,confidence,score,tier,breakdown,analysis_mode,notice)
+                           VALUES(?,?,?,?,?,'new',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO NOTHING""",
+                           (key, source, url, item["title"], store.now(), analysis["signal_type"],
+                            item["company"], item["domain"], item["requirement"], json.dumps(analysis["roles"]),
+                            json.dumps(analysis["skills"]), analysis["location"], analysis["contact_name"],
+                            analysis["contact_title"], analysis["contact_email"], item["deadline"], analysis["urgency"],
+                            analysis["confidence"], total, tier, json.dumps(breakdown), "official", saved_metadata))
+        return "saved" if result.lastrowid else "unchanged"
 
 
 def _log(msg):
@@ -287,6 +342,30 @@ def scan(max_new=60, _reserved=False):
         if reader:
             _review_existing_notices(reader)
 
+        if official_tenders.enabled():
+            official_reader = reader or notice_reader.NoticeReader()
+            now = datetime.now(timezone.utc)
+            for label in official_tenders.SOURCE_LABELS:
+                if done >= max_new:
+                    break
+                counts = {"saved": 0, "updated": 0, "unchanged": 0}
+                try:
+                    for item in islice(official_tenders.read_source(label, official_reader, now), 8):
+                        counts[_save_official_notice(label, item)] += 1
+                        if done + counts["saved"] >= max_new:
+                            break
+                except (ValueError, OSError, http.client.HTTPException):
+                    scan_state["errors"] += 1
+                    _log(f"{label}: the official listing was unavailable or invalid.")
+                else:
+                    successful_sources += 1
+                scan_state["official_notices_saved"] += counts["saved"]
+                scan_state["official_notices_updated"] += counts["updated"]
+                scan_state["new"] += counts["saved"]
+                scan_state["relevant"] += counts["saved"]
+                done += counts["saved"]
+                _log(f"{label}: {sum(counts.values())} open project notices, {counts['saved']} saved, {counts['updated']} refreshed.")
+
         def collect(results, label, ceiling, fetch_pages=False, published=None):
             nonlocal done, successful_sources, notice_budget
             fresh = 0
@@ -387,6 +466,7 @@ def _begin_scan():
                       rss_empty_feeds=0, rss_fallback_searches=0, errors=0,
                       notices_read=0, pdf_notices_read=0, notices_unavailable=0,
                       vendor_pages_filtered=0, closed_notices_filtered=0,
+                      official_notices_saved=0, official_notices_updated=0,
                       started=store.now(), finished="", outcome=None)
 
 
