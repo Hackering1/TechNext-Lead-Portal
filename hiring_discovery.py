@@ -100,6 +100,16 @@ def naukri_company(title, url):
     if not role or not listing.startswith(role + "-"):
         return ""
     remainder = listing[len(role) + 1:]
+    listing_without_experience = re.split(r"-\d+-to-\d+-years(?:-|$)", remainder, maxsplit=1)[0]
+    for location in parts[1:]:
+        suffix = "-" + _slug(location)
+        if not listing_without_experience.endswith(suffix):
+            continue
+        without_location = listing_without_experience[:-len(suffix)]
+        matches = [part.strip() for part in parts[1:] if part != location and _slug(part)
+                   and (without_location == _slug(part) or without_location.endswith("-" + _slug(part)))]
+        if matches:
+            return max(matches, key=len)
     candidates = [part.strip() for part in parts[1:] if _slug(part) and remainder.startswith(_slug(part) + "-")]
     return max(candidates, key=len, default="")
 
