@@ -507,7 +507,7 @@ def scan(max_new=60, _reserved=False):
                 scan_state["business_queries_run"] += 1
         if have_brave:
             hiring_ceiling = min(max_new, done + max(1, max_new // 4))
-            for label, query in hiring_discovery.QUERIES:
+            for label, query, fallback in hiring_discovery.QUERIES:
                 if done >= hiring_ceiling:
                     break
                 try:
@@ -518,6 +518,15 @@ def scan(max_new=60, _reserved=False):
                     continue
                 successful_sources += 1
                 candidates = [candidate for result in results if (candidate := hiring_discovery.qualify(result))]
+                if not candidates:
+                    try:
+                        retry = sources.web_search(fallback, "pm", count=8, extra_snippets=True)
+                    except Exception:
+                        scan_state["errors"] += 1
+                        _log(f"{label}: fallback search unavailable")
+                    else:
+                        results += retry
+                        candidates = [candidate for result in retry if (candidate := hiring_discovery.qualify(result))]
                 candidates.sort(key=lambda item: item[3]["signal_type"] != "staffing_partnership")
                 fresh = partners = review = 0
                 for board, url, text, analysis in candidates:
@@ -537,6 +546,15 @@ def scan(max_new=60, _reserved=False):
                 scan_state["hiring_signals"] += review
                 _log(f"{label}: {len(results)} search results, {fresh} new, {partners} qualified partner requests, {review} hiring signals for review")
 
+            for lead in store.rows(
+                "SELECT id, company, requirement FROM signals WHERE source='foundit' "
+                "AND status='new' AND analysis_mode='rules' AND signal_type IN ('staffing_requirement','hiring_signal') ORDER BY id DESC LIMIT 100"
+            ):
+                company = hiring_discovery.TIMESTAMP_PREFIX.sub("", lead["company"] or "")
+                requirement = hiring_discovery.role_title(lead["requirement"] or "")
+                if company and company != lead["company"]:
+                    store.run("UPDATE signals SET company=?, requirement=? WHERE id=? AND company=? AND requirement=?",
+                              (company, requirement, lead["id"], lead["company"], lead["requirement"]))
         tender_ceiling = min(done + 10, max_new)
         for q in queries:
             if q.get("priority") == "official" and done < tender_ceiling:
