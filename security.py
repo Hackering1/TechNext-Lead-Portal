@@ -53,9 +53,26 @@ def login(username, password):
     return None
 
 
+def render_staging():
+    return config.flag('RENDER') and config.flag('RENDER_STAGING', True)
+
+
+def render_internal_pilot():
+    return render_staging() and config.flag('RENDER_INTERNAL_MAIL_PILOT')
+
+
+def live_test_recipients():
+    return {value.strip().casefold() for value in config.get('LIVE_TEST_RECIPIENTS').split(',') if value.strip()}
+
+
 def live_blocker():
     if config.flag('DRY_RUN', True):
         return ''
+    if render_staging():
+        if not render_internal_pilot() or config.flag('AUTO_SEND') or config.flag('EXTERNAL_OUTREACH_ENABLED'):
+            return 'Render staging live mail requires the internal pilot with manual sending only.'
+        if live_test_recipients() != {config.get('MS_SENDER').strip().casefold()}:
+            return 'The Render pilot can send only to the configured Microsoft 365 sender inbox.'
     if not config.flag('LIVE_SEND_ENABLED') or not config.flag('PRODUCTION'):
         return 'Live sending requires PRODUCTION=1 and LIVE_SEND_ENABLED=1.'
     if not accounts() or not any(v['role'] in ('admin','approver') for v in accounts().values()):
@@ -68,7 +85,7 @@ def live_blocker():
         return 'Confirm company profile and replace staffing placeholder.'
     if config.get('SENDER_NAME').strip().lower() in ('','your name','[your name]','test sender') or not config.get('COMPANY_ADDRESS').strip():
         return 'Configure actual sender and company address.'
-    if not config.flag('EXTERNAL_OUTREACH_ENABLED') and not config.get('LIVE_TEST_RECIPIENTS').strip():
+    if not config.flag('EXTERNAL_OUTREACH_ENABLED') and not live_test_recipients():
         return 'Set an internal LIVE_TEST_RECIPIENTS allowlist first.'
     if config.get('SEND_VIA','graph') != 'graph':
         return 'Live sending supports Microsoft Graph only.'
@@ -81,8 +98,13 @@ def startup_check(host):
     if config.flag('RENDER'):
         if not config.flag('PRODUCTION') or config.get('DATABASE_ENGINE', 'sqlite').strip().lower() != 'postgresql' or not config.get('DATABASE_URL').strip():
             raise RuntimeError('Render requires PRODUCTION=1 and an explicit PostgreSQL DATABASE_URL.')
-        if config.flag('RENDER_STAGING', True) and (not config.flag('DRY_RUN', True) or config.flag('AUTO_SEND') or config.flag('LIVE_SEND_ENABLED') or config.flag('EXTERNAL_OUTREACH_ENABLED') or config.flag('REPLY_SYNC_ENABLED') or config.num('SCAN_EVERY_HOURS', 0) != 0 or config.flag('FETCH_PAGES')):
-            raise RuntimeError('Render staging requires dry run and disabled automation, live outreach and page fetching.')
+        if render_staging():
+            if (config.flag('AUTO_SEND') or config.flag('EXTERNAL_OUTREACH_ENABLED')
+                    or config.flag('REPLY_SYNC_ENABLED') or config.num('SCAN_EVERY_HOURS', 0) != 0
+                    or config.flag('FETCH_PAGES')):
+                raise RuntimeError('Render staging requires disabled automation, external outreach and page fetching.')
+            if not render_internal_pilot() and (not config.flag('DRY_RUN', True) or config.flag('LIVE_SEND_ENABLED')):
+                raise RuntimeError('Render staging requires dry run unless the internal mail pilot is configured.')
     if config.flag('PRODUCTION'):
         if not accounts() or len(config.get('SECRET_KEY')) < 32 or not config.flag('HTTPS_ONLY'):
             raise RuntimeError('Production requires named accounts, SECRET_KEY (32+ chars) and HTTPS_ONLY=1.')

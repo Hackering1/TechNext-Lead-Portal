@@ -96,9 +96,9 @@ def _validate(c,d,m):
     if d.get("sales_stage") in ("won", "lost"): return "This sales opportunity is closed."
     if not EMAIL_OK.fullmatch(d.get('to_email') or ''): return 'Add a valid recipient email first.'
     if not (d.get('subject') or '').strip() or len((d.get('body') or '').strip()) < 40: return 'Subject and body are required.'
-    if not m and not config.flag('EXTERNAL_OUTREACH_ENABLED'):
-        allowed={v.strip().lower() for v in config.get('LIVE_TEST_RECIPIENTS').split(',') if v.strip()}
-        if d['to_email'].lower() not in allowed: return 'Internal live test only: recipient is not on LIVE_TEST_RECIPIENTS.'
+    if not m and (security.render_staging() or not config.flag('EXTERNAL_OUTREACH_ENABLED')):
+        if d['to_email'].casefold() not in security.live_test_recipients():
+            return 'This recipient is outside the internal live email pilot.'
     if not m and ('unsubscribe' not in d['body'].lower() or not config.get('SENDER_NAME') in d['body'] or config.get('COMPANY_ADDRESS') not in d['body']):
         return 'Live email must include unsubscribe instructions, sender and company address.'
     if is_suppressed(d['to_email'],c): return 'This address or domain is on the do-not-contact list.'
@@ -174,6 +174,8 @@ def _graph_send(to_email,subject,body):
 def deliver(d):
     if d['approval_mode']==1: return 'dry run'
     if mode() or security.live_blocker(): raise RuntimeError('Live sending disabled')
+    if security.render_internal_pilot() and d['to_email'].casefold() not in security.live_test_recipients():
+        raise RuntimeError('Recipient is outside the internal live email pilot')
     _graph_send(d['to_email'],d['subject'],d['body']); return 'sent'
 
 

@@ -146,6 +146,7 @@ def status():
     ok, why = mailer.can_send_now()
     return jsonify(
         dry_run=config.flag("DRY_RUN", True),
+        internal_mail_pilot=security.render_internal_pilot() and not config.flag("DRY_RUN", True),
         daily_cap=mailer.cap(), sent_today=mailer.sent_today(),
         window=mailer.window(), can_send_now=ok, why_not=why,
         ai=bool(config.get("OPENAI_API_KEY")), search=bool(config.get("BRAVE_API_KEY")),
