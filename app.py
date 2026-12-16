@@ -144,9 +144,11 @@ def me(): return jsonify(auth_required=security.auth_required(),logged_in=bool(r
 def status():
     prof = config.profile()
     ok, why = mailer.can_send_now()
+    pilot_permit = security.render_external_mail_permit()
     return jsonify(
         dry_run=config.flag("DRY_RUN", True),
         internal_mail_pilot=security.render_internal_pilot() and not config.flag("DRY_RUN", True),
+        external_pilot_draft_id=pilot_permit[0] if pilot_permit else None,
         daily_cap=mailer.cap(), sent_today=mailer.sent_today(),
         window=mailer.window(), can_send_now=ok, why_not=why,
         ai=bool(config.get("OPENAI_API_KEY")), search=bool(config.get("BRAVE_API_KEY")),

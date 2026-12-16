@@ -65,6 +65,14 @@ def live_test_recipients():
     return {value.strip().casefold() for value in config.get('LIVE_TEST_RECIPIENTS').split(',') if value.strip()}
 
 
+def render_external_mail_permit():
+    if not render_internal_pilot():
+        return None
+    value = config.get('RENDER_PILOT_EXTERNAL_DRAFT').strip()
+    match = re.fullmatch(r'([1-9][0-9]{0,17}):([^@\s,:]+@[^@\s,:]+\.[^@\s,:]+)', value)
+    return (int(match[1]), match[2].casefold()) if match else None
+
+
 def live_blocker():
     if config.flag('DRY_RUN', True):
         return ''
@@ -73,6 +81,8 @@ def live_blocker():
             return 'Render staging live mail requires the internal pilot with manual sending only.'
         if live_test_recipients() != {config.get('MS_SENDER').strip().casefold()}:
             return 'The Render pilot can send only to the configured Microsoft 365 sender inbox.'
+        if config.get('RENDER_PILOT_EXTERNAL_DRAFT').strip() and render_external_mail_permit() is None:
+            return 'The Render pilot exception requires one draft ID and its exact recipient.'
     if not config.flag('LIVE_SEND_ENABLED') or not config.flag('PRODUCTION'):
         return 'Live sending requires PRODUCTION=1 and LIVE_SEND_ENABLED=1.'
     if not accounts() or not any(v['role'] in ('admin','approver') for v in accounts().values()):

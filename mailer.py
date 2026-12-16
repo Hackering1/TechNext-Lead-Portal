@@ -92,13 +92,21 @@ def _cooldown(c,d,m):
     return False
 
 
+def is_permitted_external_draft(d):
+    return security.render_external_mail_permit() == (d['id'], (d.get('to_email') or '').casefold())
+
+
+def _pilot_recipient_allowed(d):
+    return d['to_email'].casefold() in security.live_test_recipients() or is_permitted_external_draft(d)
+
+
 def _validate(c,d,m):
     if d.get("sales_stage") in ("won", "lost"): return "This sales opportunity is closed."
     if not EMAIL_OK.fullmatch(d.get('to_email') or ''): return 'Add a valid recipient email first.'
     if not (d.get('subject') or '').strip() or len((d.get('body') or '').strip()) < 40: return 'Subject and body are required.'
     if not m and (security.render_staging() or not config.flag('EXTERNAL_OUTREACH_ENABLED')):
-        if d['to_email'].casefold() not in security.live_test_recipients():
-            return 'This recipient is outside the internal live email pilot.'
+        if not _pilot_recipient_allowed(d):
+            return 'This draft and recipient are outside the live email pilot.'
     if not m and ('unsubscribe' not in d['body'].lower() or not config.get('SENDER_NAME') in d['body'] or config.get('COMPANY_ADDRESS') not in d['body']):
         return 'Live email must include unsubscribe instructions, sender and company address.'
     if is_suppressed(d['to_email'],c): return 'This address or domain is on the do-not-contact list.'
@@ -114,12 +122,17 @@ def check_can_approve(d):
 def approve(did,actor):
     with store.transaction() as c:
         d = joined(c,did)
-        if not d or d['status']!='pending': return 'This draft is not waiting for approval.',409
-        err = security.live_blocker() or _validate(c,d,mode())
+        m = mode()
+        if not d:
+            return 'This draft is not waiting for approval.',409
+        live_reapproval = not m and d['status']=='approved' and d['approval_mode']==1 and is_permitted_external_draft(d)
+        if d['status']!='pending' and not live_reapproval:
+            return 'This draft is not waiting for approval.',409
+        err = security.live_blocker() or _validate(c,d,m)
         if err: return err,400
         ck,dk=identity(d)
-        c.execute("UPDATE drafts SET status='approved',approved_at=?,approved_by=?,approval_mode=?,company_key=?,domain_key=? WHERE id=?",(store.now(),actor,mode(),ck,dk,did))
-        store.audit(c,actor,'approve',did,'test' if mode() else 'live')
+        c.execute("UPDATE drafts SET status='approved',approved_at=?,approved_by=?,approval_mode=?,company_key=?,domain_key=? WHERE id=?",(store.now(),actor,m,ck,dk,did))
+        store.audit(c,actor,'approve',did,'test' if m else 'live')
     return '',200
 
 
@@ -174,8 +187,8 @@ def _graph_send(to_email,subject,body):
 def deliver(d):
     if d['approval_mode']==1: return 'dry run'
     if mode() or security.live_blocker(): raise RuntimeError('Live sending disabled')
-    if security.render_internal_pilot() and d['to_email'].casefold() not in security.live_test_recipients():
-        raise RuntimeError('Recipient is outside the internal live email pilot')
+    if security.render_internal_pilot() and not _pilot_recipient_allowed(d):
+        raise RuntimeError('Draft and recipient are outside the live email pilot')
     _graph_send(d['to_email'],d['subject'],d['body']); return 'sent'
 
 
