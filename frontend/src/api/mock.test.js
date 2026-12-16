@@ -4,3 +4,12 @@ test('complete simulated workflow and permission boundaries',async()=>{configure
 test('session and simulated outages',async()=>{await call('/api/logout','POST');assert.equal((await call('/api/status')).status,401);assert.equal((await call('/api/login','POST',{password:''})).status,401);assert.equal((await call('/api/login','POST',{username:'demo',password:'demo'})).status,200);configureMock({scenario:'offline'});await assert.rejects(call('/api/status'));configureMock({scenario:'error'});assert.equal((await call('/api/status')).status,503);configureMock({scenario:'normal'});assert.equal((await call('/api/status')).status,200);});
 
 test('domain discovery preview does not modify mock lead',async()=>{configureMock({role:'operator',scenario:'normal'});const r=await (await call('/api/signals/paste','POST',{text:'A unique staffing requirement for domain discovery test.'})).json();const id=r.ids[0];const d=await (await call('/api/signals/'+id+'/discover_domain','POST')).json();assert.equal(d.status,'review');assert.equal(d.candidates[0].domain,'candidate.example');const rows=await (await call('/api/signals?status=all')).json();assert.equal(rows.find(s=>s.id===id).domain,'');});
+
+test('authorized LinkedIn batch preview deduplicates and reports filtering',async()=>{
+  configureMock({role:'operator',scenario:'normal'});
+  const a={url:'https://www.linkedin.com/posts/sample_activity-12345678-abcd',text:'Seeking staffing partner for Data Engineering.'};
+  const b={url:'https://www.linkedin.com/feed/update/urn:li:activity:12345678',text:a.text};
+  const c={url:'https://www.linkedin.com/posts/sample_activity-22345678-abcd',text:'Hiring Data Engineer. Direct candidates only.'};
+  let r=await (await call('/api/signals/linkedin','POST',{items:[a,b,c]})).json();
+  assert.equal(r.qualified,1);assert.equal(r.filtered,1);assert.equal(r.duplicates,1);
+});

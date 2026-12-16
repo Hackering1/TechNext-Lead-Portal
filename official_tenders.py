@@ -23,13 +23,12 @@ SOURCE_LABELS = (RAJASTHAN_LABEL, DPO_LABEL, UK_LABEL)
 PROJECT_TERMS = re.compile(
     r"\b(?:data (?:engineering|analytics|warehouse|platform|migration|management)"
     r"|business intelligence|power bi|analytics platform|public cloud|cloud (?:services|migration|hosting|platform)"
-    r"|endpoint detection and response|(?:it|software development|technical) (?:staffing|manpower|resource augmentation)"
+    r"|(?:it|software development|technical) (?:staffing|manpower|resource augmentation)"
     r"|(?:it|information technology) (?:managed services|support services|consulting|consultancy)"
     r"|managed it services|(?:application|software) (?:development|maintenance|support)"
     r"|staff augmentation|staffing services|manpower outsourcing|workforce outsourcing"
     r"|business process outsourcing|bpo services|(?:contact|call) cent(?:er|re)|back[- ]office (?:services|support)"
-    r"|(?:telecom(?:munication)?s?|digital data line|leased line|network connectivity|internet connectivity) services"
-    r"|(?:network|telecom) (?:operations|implementation|deployment|management|infrastructure services)"
+    r"|recruitment process outsourcing|web development|UI/UX"
     r"|(?:development|implementation) of .{0,100}(?:portal|software platform))\b", re.I,
 )
 RAJASTHAN_CLOSING = re.compile(r"(\d{2}/\d{2}/\d{4})\s+(\d{2}:\d{2})\s*$")

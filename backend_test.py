@@ -412,6 +412,13 @@ class HybridDiscoveryChecks(unittest.TestCase):
                 self.assertEqual(analysis["company"], "Example Logistics")
                 self.assertEqual(analysis["signal_type"], "staffing_requirement")
                 self.assertEqual(analysis["notice_contact"], {})
+                sid = pipeline.ingest("Hiring signal: " + job["snippet"], original, board, automatic=True, analysis=analysis)
+                row = store.one("SELECT signal_type,score,status FROM signals WHERE id=?", (sid,))
+                self.assertEqual(row["signal_type"], "hiring_signal")
+                self.assertEqual(row["status"], "new")
+                self.assertLessEqual(row["score"], 39)
+                with self.assertRaises(pipeline.DraftConflict):
+                    pipeline.make_draft(sid)
                 self.assertNotIn("from=search", original)
                 self.assertIsNone(qualify({**job, "snippet": job["snippet"] + " This job has expired."}))
         self.assertIsNone(qualify({"title": "IT staffing", "url": "https://www.linkedin.com/company/supplier",
@@ -750,9 +757,11 @@ class HybridDiscoveryChecks(unittest.TestCase):
     def test_official_tender_sectors_match_technext_services(self):
         import official_tenders
         for title in ("Managed IT services for the buyer", "Contact centre operations",
-                      "Staff augmentation for application development", "Provision of Digital Data Line Services"):
+                      "Staff augmentation for application development", "Recruitment process outsourcing"):
             self.assertIsNotNone(official_tenders.PROJECT_TERMS.search(title), title)
         self.assertIsNone(official_tenders.PROJECT_TERMS.search("Supply of office furniture"))
+        self.assertIsNone(official_tenders.PROJECT_TERMS.search("Provision of Digital Data Line Services"))
+        self.assertIsNone(official_tenders.PROJECT_TERMS.search("Endpoint detection and response"))
 
     def test_hong_kong_uses_official_html_when_the_json_index_is_unavailable(self):
         import notice_reader
@@ -927,5 +936,89 @@ class HybridDiscoveryChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'different email domain'):
                 pipeline.find_contact(sid)
         self.assertFalse(store.one('SELECT contact_email FROM signals WHERE id=?',(sid,))['contact_email'])
+
+
+class LinkedInLeadQualityChecks(unittest.TestCase):
+    def setUp(self):
+        store.init()
+        with store.transaction() as c:
+            for t in ('sales_opportunities','drafts','signals','audit','kv'):
+                c.execute('DELETE FROM '+t)
+
+    def test_explicit_buyer_signals_relevant_without_model(self):
+        fixtures = [
+            "Company: Example Tech\nUrgent C2C requirement: Java developer, Bengaluru. Send profiles to vendor@example.test.",
+            "Company: Example Tech\nWe are looking for staffing partners for ongoing IT requirements in India.",
+            "Company: Example Tech\nVendor onboarding for recruitment vendors and IT staffing is open.",
+            "Company: Example Tech\nRequest for proposals for software development and application maintenance.",
+            "Company: Example Tech\nLooking for implementation partner for Power BI dashboards."
+        ]
+        with patch("agent.llm_json", return_value=None):
+            for raw in fixtures:
+                with self.subTest(raw=raw):
+                    result = pipeline.agent.analyze(raw, require_buyer=True)
+                    self.assertTrue(result["relevant"], result)
+
+    def test_false_positive_vendor_and_expired_jobs_filtered_even_with_ai(self):
+        fixtures = [
+            "SBI is hiring Data Scientists. Applications open through 10 December 2026.",
+            "CSIR CCMB invites applications to empanel candidates as project staff in Hyderabad.",
+            "Urgent hiring Data Engineer. No C2C or agencies. Direct applicants only.",
+            "Tender for digital data line services, not data, analytics, BI, cloud, ML or IT resourcing.",
+            "Internal QA record for testing portal approval.",
+        ]
+        model={"relevant":True,"signal_type":"vendor_empanelment","skills":["data engineering","power bi"],
+               "company":"Mock","requirement":"","confidence":1}
+        with patch("agent.llm_json", return_value=model), patch("agent.opportunity_today", return_value="2026-12-16"):
+            for raw in fixtures:
+                with self.subTest(raw=raw):
+                    result = pipeline.agent.analyze(raw, require_buyer=True)
+                    self.assertFalse(result["relevant"], result)
+                    self.assertLessEqual(pipeline.agent.score(result)[0],29)
+            self.assertEqual(pipeline.agent.notice_deadline(fixtures[0]), "2026-12-10")
+
+    def test_explicit_c2c_not_rejected_by_short_model_summary(self):
+        raw = "Company: Example Tech\nUrgent hiring for Data Engineer. C2C accepted. Share profiles."
+        model={"relevant":True,"signal_type":"staffing_requirement","skills":["data engineer"],
+               "company":"Example Tech","requirement":"Hiring Data Engineer","confidence":.9}
+        with patch("agent.llm_json",return_value=model):
+            self.assertTrue(pipeline.agent.analyze(raw, require_buyer=True)["relevant"])
+
+    def test_linkedin_authorized_batch_validation_dedup_and_no_fetch(self):
+        from app import app
+        c = app.test_client()
+        text = "Company: Example Tech\nUrgent C2C requirement: Java developer. Share profiles."
+        a = {"url":"https://www.linkedin.com/posts/example_activity-1234567890123456789-abcd?utm_source=share","text":text}
+        b = {"url":"https://linkedin.com/feed/update/urn:li:activity:1234567890123456789/","text":text}
+        bad = {"url":"https://www.linkedin.com/in/example","text":text}
+        with patch("notice_reader.NoticeReader.read") as read, patch("sources.fetch_page") as fetch, patch("agent.llm_json",return_value=None):
+            self.assertEqual(c.post("/api/signals/linkedin",json={"items":[a,bad]}).status_code,400)
+            self.assertEqual(len(store.rows("SELECT id FROM signals")),0)
+            response=c.post("/api/signals/linkedin",json={"items":[a,b]})
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.get_json()["qualified"],1)
+            self.assertEqual(response.get_json()["duplicates"],1)
+            self.assertEqual(len(store.rows("SELECT id FROM signals")),1)
+            read.assert_not_called()
+            fetch.assert_not_called()
+
+    def test_business_query_rotation_searches_before_generic_alerts(self):
+        queries=[{"q":"specific vendor phrase "+str(i),"label":"Business "+str(i),"priority":"business","freshness":"pm"} for i in range(4)]
+        with patch.dict(os.environ,{"BRAVE_API_KEY":"mock", "BUSINESS_QUERIES_PER_SCAN":"2","DOMAIN_AUTO_DISCOVERY":"0"}), \
+             patch("config.queries",return_value=queries), patch("sources.web_search",return_value=[]) as search:
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state["business_queries_run"],2)
+            pipeline.scan()
+            self.assertEqual([call.args[0] for call in search.call_args_list if not call.kwargs.get("extra_snippets")],[q["q"] for q in queries])
+
+    def test_legacy_bad_records_filtered_but_active_pipeline_and_drafts_preserved(self):
+        wrong="CSIR invites applications to empanel candidates as project staff."
+        first=store.run("INSERT INTO signals(status, requirement, score) VALUES('new',?,77)",(wrong,))
+        active=store.run("INSERT INTO signals(status, requirement, score) VALUES('new',?,77)",(wrong,))
+        store.run("INSERT INTO drafts(signal_id,status) VALUES(?, 'pending')",(active,))
+        with patch.dict(os.environ,{"BRAVE_API_KEY":"","READ_PUBLIC_NOTICES":"0","DOMAIN_AUTO_DISCOVERY":"0"}):
+            pipeline.scan()
+        self.assertEqual(store.one("SELECT status FROM signals WHERE id=?",(first,))["status"],"ignored")
+        self.assertEqual(store.one("SELECT status FROM signals WHERE id=?",(active,))["status"],"new")
 
 if __name__=='__main__': unittest.main(verbosity=2)

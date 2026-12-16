@@ -244,6 +244,22 @@ def paste():
     return jsonify(ids=ids)
 
 
+@app.post("/api/signals/linkedin")
+@require("admin", "operator")
+def import_linkedin():
+    """Accept post text supplied by an authorized operator/provider. Never read LinkedIn."""
+    body = request.get_json(silent=True)
+    items = body.get("items") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not 1 <= len(items) <= 30:
+        return bad("Provide 1–30 authorized LinkedIn posts as items.")
+    for item in items:
+        if (not isinstance(item, dict) or not isinstance(item.get("url"), str)
+                or len(item["url"]) > 2048 or not pipeline.sources.is_linkedin_post(item["url"])
+                or not isinstance(item.get("text"), str) or not 15 <= len(item["text"].strip()) <= 8000):
+            return bad("Each post needs a valid LinkedIn post permalink and 15–8000 characters of source text.")
+    return jsonify(pipeline.ingest_linkedin_posts(items))
+
+
 @app.post("/api/scan")
 @auth
 def start_scan():

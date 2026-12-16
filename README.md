@@ -65,3 +65,49 @@ See INSTALL.txt for backup, migration, and verification instructions. The databa
 ## Render staging
 
 See RENDER_DEPLOYMENT.md and render.yaml for the optional staging configuration. Render startup requires production authentication and PostgreSQL; staging defaults fail closed if live sends or automation are enabled. The public /healthz endpoint reports process liveness only. No hosting is created by these files alone.
+
+### LinkedIn discovery coverage and qualification
+
+The portal **does not read a signed-in LinkedIn feed**, and does not log in to,
+crawl, scrape or bypass LinkedIn. The LinkedIn discovery topics search public,
+provider-indexed post permalinks only. They are deliberately short intent-led
+queries (C2C, staffing partners, vendor onboarding, recruitment agencies, RPO,
+resource augmentation and implementation partners), rotated ahead of generic
+alerts. Search results are necessarily incomplete; zero results does not mean
+zero opportunities exist in LinkedIn. Public search coverage and approved feed
+access are distinct.
+
+- `BUSINESS_QUERIES_PER_SCAN` (default 12, 1–16): how many rotating targeted
+  queries to run per discovery scan, subject to bounded record and API budgets.
+  The scan log includes new and qualified records separately.
+- `SCAN_EVERY_HOURS`: set to a positive value on an always-running deployment
+  to schedule discovery automatically. Verify search quotas before enabling.
+  A sleeping free Render instance cannot guarantee continuous scheduling.
+- Automatic qualification requires an actual external staffing/vendor or buyer
+  procurement signal and a TechNext service match. Direct candidate hiring,
+  explicit no-vendor posts, closed applications, supplier marketing, internal QA
+  records and unrelated connectivity/equipment notices are not qualified leads.
+  Public hiring listings from LinkedIn, Naukri, Indeed and foundit remain in a
+  separate low-priority Hiring signal (verify) category, with drafting blocked
+  until an external business need is established.
+  Existing clearly irrelevant, untracked and undrafted records are ignored on
+  the next scan, not deleted. Active CRM and draft records are preserved.
+- The `POST /api/signals/linkedin` endpoint accepts an authorized operator's
+  batch of 1–30 source texts, each with its original LinkedIn post permalink.
+  It requires normal portal session authentication and the
+  `X-Portal-Request: 1` header. It validates all entries first, deduplicates
+  permalink variants and returns `ids`, `qualified`, `filtered` and
+  `duplicates`. It does not fetch LinkedIn. Use it for manual capture or a
+  provider that is expressly authorized to supply this content, never for an
+  unofficial crawler or a session-cookie extractor.
+
+Example request body (synthetic data; not a live LinkedIn post):
+
+```json
+{"items":[{"url":"https://www.linkedin.com/posts/example_activity-1234567890123456789-example","text":"Company: Example Buyer. Seeking a staffing partner for Data Engineering roles."}]}
+```
+
+A direct personalized feed integration remains pending a provider/API with
+explicitly approved access to the required feed or post-search product.
+Ordinary sign-in or an OAuth token alone does not establish such access.
+Discovery never sends outreach. Human review stays required.

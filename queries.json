@@ -1,5 +1,101 @@
 [
   {
+    "label": "LinkedIn staffing requirements",
+    "q": "site:linkedin.com/posts \"C2C\" \"requirement\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn vendor empanelment",
+    "q": "site:linkedin.com/posts \"vendor empanelment\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn staffing partnerships",
+    "q": "site:linkedin.com/posts \"staffing partner\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn vendor onboarding",
+    "q": "site:linkedin.com/posts \"vendor onboarding\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn recruitment vendors",
+    "q": "site:linkedin.com/posts \"recruitment vendor\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn contract requirements",
+    "q": "site:linkedin.com/posts \"contract staffing\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn resource augmentation",
+    "q": "site:linkedin.com/posts \"staff augmentation\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn external agency requests",
+    "q": "site:linkedin.com/posts \"recruitment agencies\" \"looking for\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn C2H opportunities",
+    "q": "site:linkedin.com/posts \"C2H\" \"requirement\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn RPO partnerships",
+    "q": "site:linkedin.com/posts \"RPO\" \"partner\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn technology projects",
+    "q": "site:linkedin.com/posts \"implementation partner\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "IT staffing buyers",
+    "q": "\"looking for\" \"IT staffing partner\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "Vendor registration",
+    "q": "\"vendor onboarding\" \"staffing\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "Technology outsourcing",
+    "q": "\"looking for\" \"software development partner\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "Data and BI project buyers",
+    "q": "\"implementation partner\" \"Power BI\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "Recruitment process outsourcing",
+    "q": "\"request for proposal\" \"recruitment process outsourcing\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
     "label": "Official buyer RFPs and tenders",
     "priority": "official",
     "q": "(site:gem.gov.in OR site:eprocure.gov.in OR site:etenders.gov.in OR site:digitalpolicy.gov.hk OR site:canadabuys.canada.ca OR site:find-tender.service.gov.uk) (\"invitation to tender\" OR \"request for proposals\" OR \"tender\") (\"cloud services\" OR \"data warehouse\" OR \"data engineering\" OR \"Power BI\" OR \"data analytics\") (\"closing date\" OR \"submission deadline\" OR \"bid end date\")",
@@ -12,19 +108,19 @@
     "freshness": "pm"
   },
   {
-    "label": "BPO, staffing and telecom buyer tenders",
-    "q": "(RFP OR RFQ OR tender) (\"business process outsourcing\" OR \"contact centre services\" OR \"manpower outsourcing\" OR \"staff augmentation\" OR \"telecommunications services\" OR \"network operations\" OR \"leased line services\") (\"closing date\" OR \"last date\" OR \"submission deadline\")",
+    "label": "Tenders and RFPs",
+    "priority": "official",
+    "q": "(RFP OR RFQ OR tender) (\"data warehouse\" OR \"business intelligence\" OR \"data analytics\" OR \"data engineering\") (\"last date\" OR \"bid closing\" OR \"submission deadline\")",
     "freshness": "pm"
   },
   {
     "label": "Empanelment notices",
-    "q": "(\"empanelment of\" OR \"request for empanelment\") (\"IT resources\" OR \"manpower\" OR \"data analytics\" OR \"IT services\")",
+    "q": "(\"empanelment of agencies\" OR \"vendor empanelment\") (\"IT services\" OR manpower OR \"data analytics\")",
     "freshness": "pm"
   },
   {
-    "label": "Tenders and RFPs",
-    "priority": "official",
-    "q": "(RFP OR RFQ OR tender) (\"data warehouse\" OR \"business intelligence\" OR \"data analytics\" OR \"data engineering\") (\"last date\" OR \"bid closing\" OR \"submission deadline\")",
+    "label": "Staffing buyer tenders",
+    "q": "(RFP OR RFQ OR tender) (\"staff augmentation\" OR \"IT manpower\" OR \"recruitment process outsourcing\")",
     "freshness": "pm"
   }
 ]

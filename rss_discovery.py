@@ -24,7 +24,7 @@ FALLBACK_QUERIES = {
     'Staffing partnerships': '("staffing partner" OR "staffing vendor") ("data engineering" OR "IT staffing" OR cloud)',
     'Vendor onboarding': '("vendor onboarding" OR "vendor registration") ("IT staffing" OR "IT services") (tender OR procurement OR partner)',
     'Recruitment vendors': '("recruitment vendor" OR "recruitment agency") (empanelment OR tender OR partnership) (IT OR technology)',
-    'LinkedIn opportunities': 'site:linkedin.com/posts ("staffing partner" OR empanelment OR "C2C") ("data engineer" OR "Power BI" OR cloud)',
+    'LinkedIn opportunities': 'site:linkedin.com/posts ("staffing partner" OR "vendor empanelment" OR "C2C")',
     'Data engineering': '("data engineering" OR "data platform") (tender OR RFP OR "staffing vendor" OR procurement)',
     'Power BI': '"Power BI" (tender OR RFP OR "staffing partner" OR implementation)',
     'IT manpower tenders': '("IT manpower" OR "technical manpower") (tender OR RFP OR empanelment)',

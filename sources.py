@@ -27,6 +27,19 @@ def is_linkedin(url):
     except ValueError: return True
 
 
+def is_linkedin_post(url):
+    """Accept actual post permalinks, not member profiles or company landing pages."""
+    try:
+        p = urlparse(url or "")
+        host = (p.hostname or "").lower().rstrip(".")
+        return bool(p.scheme == "https" and (host == "linkedin.com" or host.endswith(".linkedin.com"))
+                    and not p.username and not p.password and p.port in (None, 443)
+                    and (p.path.startswith("/posts/") or p.path.startswith("/feed/update/"))
+                    and re.search(r"(?:activity-|urn:li:(?:activity|share|ugcPost):)\d+", p.path))
+    except (ValueError, TypeError):
+        return False
+
+
 def public_url(url):
     try:
         p=urlparse(url); host=p.hostname
