@@ -1083,6 +1083,78 @@ class LinkedInLeadQualityChecks(unittest.TestCase):
                     result = pipeline.agent.analyze(raw, require_buyer=True)
                     self.assertTrue(result["relevant"], result)
 
+    def test_recurring_vendor_network_and_seller_distinction(self):
+        # Synthetic paraphrases of observed buyer/seller patterns, not live leads.
+        invitations = [
+            "Example Ltd is expanding its vendor network and inviting IT staffing companies to collaborate on current and upcoming client requirements.",
+            "Now onboarding recruitment partners. We are expanding our recruitment partner network for live requirements in IT recruitment, C2C and C2H.",
+            "I am updating my vendor network for daily C2C requirements from direct clients. Interested vendors are welcome to join my distribution list.",
+        ]
+        rejected = [
+            "Looking to Build Strong IT Staffing & Vendor Partnerships? We have a strong pool of experienced IT professionals. Our talent expertise includes software development. Why collaborate with us? Vendor empanelment, staffing partners and C2C.",
+            "We're hiring an AI engineer for a six month contract. Interested candidates can send resumes.",
+            "Expanding our vendor network for daily C2C requirements. No agencies. Direct candidates only.",
+            "We provide staffing services for clients. C2C and IT staffing hashtags.",
+        ]
+        model={"relevant":False,"signal_type":"other","skills":[],"requirement":""}
+        with patch("agent.llm_json", return_value=model):
+            for raw in invitations:
+                with self.subTest(raw=raw):
+                    result=pipeline.agent.analyze(raw,require_buyer=True)
+                    self.assertTrue(result["relevant"],result)
+                    self.assertEqual(result["signal_type"],"staffing_partnership")
+            for raw in rejected:
+                with self.subTest(raw=raw):
+                    result=pipeline.agent.analyze(raw,require_buyer=True)
+                    self.assertFalse(result["relevant"],result)
+        with patch("agent.llm_json", return_value=None):
+            for raw in invitations:
+                self.assertTrue(pipeline.agent.analyze(raw,require_buyer=True)["relevant"])
+            for raw in rejected:
+                self.assertFalse(pipeline.agent.analyze(raw,require_buyer=True)["relevant"])
+
+    def test_public_post_diagnostics_and_stronger_excerpt(self):
+        import json
+        url="https://www.linkedin.com/posts/example_staffing-activity-1234567890123456789"
+        manual="https://www.linkedin.com/posts/example_staffing-activity-1234567890123456788"
+        post={"url":url,"title":"Example updates","snippet":"Technology professionals and hiring opportunities."}
+        edited={**post,"url":manual}
+        strong={**post,"snippet":"Example is updating its vendor network for daily C2C requirements from direct clients. Interested vendors can join the distribution list."}
+        query=[{"q":"vendor network","label":"LinkedIn example","priority":"business"}]
+        with patch.dict(os.environ,{"BRAVE_API_KEY":"mock","DOMAIN_AUTO_DISCOVERY":"0","READ_PUBLIC_NOTICES":"0"}), \
+             patch("config.queries",return_value=query),patch("agent.llm_json",return_value=None), \
+             patch("sources.web_search",return_value=[post,edited,{"url":"https://linkedin.com/in/example","title":"Profile","snippet":"Vendor network"}]) as search:
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state["linkedin_public_posts"],2)
+            self.assertEqual(pipeline.scan_state["linkedin_public_filtered"],2)
+            self.assertEqual(pipeline.scan_state["linkedin_nonpost_filtered"],1)
+            row=store.one("SELECT * FROM signals WHERE url=?",(manual,))
+            self.assertTrue(json.loads(row["notice"])["retry_incomplete_excerpt"])
+            from app import app
+            self.assertEqual(app.test_client().patch(f"/api/signals/{row['id']}",json={"status":"ignored"}).status_code,200)
+            search.return_value=[strong,{**strong,"url":manual}]
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state["linkedin_public_duplicates"],2)
+            self.assertEqual(pipeline.scan_state["linkedin_public_refreshed"],1)
+            self.assertEqual(pipeline.scan_state["linkedin_network_prospects"],1)
+            self.assertEqual(pipeline.scan_state["relevant"],1)
+            self.assertEqual(store.one("SELECT status FROM signals WHERE url=?",(url,))["status"],"new")
+            self.assertEqual(store.one("SELECT status FROM signals WHERE url=?",(manual,))["status"],"ignored")
+            self.assertEqual(len(store.rows("SELECT * FROM signals")),2)
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state["relevant"],0)
+
+    def test_core_vendor_queries_and_rotating_topics_share_budget(self):
+        queries=[{"q":str(i),"label":"LinkedIn Core "+str(i),"core":True,"priority":"business"} for i in range(3)]
+        queries += [{"q":str(i),"label":"Business "+str(i),"priority":"business"} for i in range(3,7)]
+        with patch.dict(os.environ,{"BRAVE_API_KEY":"mock","BUSINESS_QUERIES_PER_SCAN":"4","DOMAIN_AUTO_DISCOVERY":"0"}), \
+             patch("config.queries",return_value=queries),patch("sources.web_search",return_value=[]) as search:
+            pipeline.scan(); pipeline.scan(); pipeline.scan()
+            calls=[c.args[0] for c in search.call_args_list]
+            self.assertEqual(len(calls),12)
+            self.assertEqual(set(calls),set(q["q"] for q in queries))
+            self.assertTrue(all(int(calls[i])<3 for i in (0,1,4,5,8,9)))
+
     def test_false_positive_vendor_and_expired_jobs_filtered_even_with_ai(self):
         fixtures = [
             "SBI is hiring Data Scientists. Applications open through 10 December 2026.",

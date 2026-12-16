@@ -2,6 +2,7 @@
 """TechNext lead portal. Run:  python3 app.py   then open http://127.0.0.1:8000"""
 import secrets
 import csv
+import json
 import io
 import time
 from datetime import timedelta, datetime
@@ -332,11 +333,15 @@ def patch_signal(sid):
         if data["contact_email"] and not mailer.EMAIL_OK.fullmatch(data["contact_email"]):
             return bad("Enter a valid contact email or leave it blank.")
     with store.transaction() as c:
-        lead = c.execute('SELECT status FROM signals WHERE id=?',(sid,)).fetchone()
+        lead = c.execute('SELECT status, notice FROM signals WHERE id=?',(sid,)).fetchone()
         if not lead or lead["status"] in pipeline.DELETED_STATES:
             return bad('Signal not found',404)
         if {'company','domain'} & data.keys() and c.execute("SELECT 1 FROM drafts WHERE signal_id=? AND status IN ('approved','sending','uncertain')",(sid,)).fetchone():
             return bad('Cancel queued approval before changing company identity.',409)
+        if lead["notice"]:
+            info = json.loads(lead["notice"])
+            if info.pop("retry_incomplete_excerpt", None):
+                c.execute("UPDATE signals SET notice=? WHERE id=?", (json.dumps(info), sid))
         c.execute(f"UPDATE signals SET {', '.join(k + '=?' for k in data)} WHERE id=?",(*data.values(),sid))
     pipeline.rescore(sid)
     return jsonify(ok=True)

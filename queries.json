@@ -1,5 +1,33 @@
 [
   {
+    "label": "LinkedIn IT staffing vendor invitations",
+    "q": "site:linkedin.com/posts \"staffing vendors\" (collaborate OR inviting OR onboarding)",
+    "priority": "business",
+    "freshness": "pm",
+    "core": true
+  },
+  {
+    "label": "LinkedIn recruitment partner invitations",
+    "q": "site:linkedin.com/posts \"recruitment partners\" (onboarding OR inviting OR expanding)",
+    "priority": "business",
+    "freshness": "pm",
+    "core": true
+  },
+  {
+    "label": "LinkedIn recurring vendor networks",
+    "q": "site:linkedin.com/posts \"vendor network\" (C2C OR \"IT staffing\")",
+    "priority": "business",
+    "freshness": "pm",
+    "core": true
+  },
+  {
+    "label": "LinkedIn vendor distribution lists",
+    "q": "site:linkedin.com/posts \"distribution list\" (C2C OR \"staffing partners\")",
+    "priority": "business",
+    "freshness": "pm",
+    "core": true
+  },
+  {
     "label": "LinkedIn ERP project requests",
     "q": "site:linkedin.com/posts \"ERP partner\"",
     "priority": "business",
@@ -146,6 +174,30 @@
   {
     "label": "LinkedIn subcontracting vendors",
     "q": "site:linkedin.com/posts \"looking for subcontractors\" \"software\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn external resourcing invitations",
+    "q": "site:linkedin.com/posts \"bench resources\" (vendors OR partners)",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn sourcing collaborators",
+    "q": "site:linkedin.com/posts \"live requirements\" (vendors OR \"staffing partners\")",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn project delivery partners",
+    "q": "site:linkedin.com/posts \"project delivery\" (seeking OR \"looking for\") partner",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "LinkedIn software services buyers",
+    "q": "site:linkedin.com/posts (\"need a software\" OR \"need a development\") partner",
     "priority": "business",
     "freshness": "pm"
   },

@@ -137,6 +137,17 @@ def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, 
     sig = dict(a, evidence_level="original" if notice else "linked" if url else "unlinked")
     total, tier, bd = agent.score(sig)
     status = "new" if (a["relevant"] or keep_irrelevant) and not a["closed_notice"] and not a["hard_rejected"] else "ignored"
+    metadata = _notice_metadata(notice, a) if notice or analysis else None
+    # A public search excerpt may initially omit the buyer's request. Mark only
+    # automatic, unprotected, ambiguous rejects; never revive legacy or manually
+    # ignored records simply because another search returned them.
+    if (automatic and status == "ignored" and sources.is_linkedin_post(url)
+            and source not in ("LinkedIn authorized import", "LinkedIn authorized provider", "paste")
+            and not a["supplier_page"] and not a["closed_notice"]
+            and (not a["hard_rejected"] or a.get("quality_reason", "").startswith("Individual recruitment,"))):
+        info = json.loads(metadata or _notice_metadata(None, a))
+        info["retry_incomplete_excerpt"] = True
+        metadata = json.dumps(info)
     sid = store.run(
         """INSERT INTO signals(key,source,url,raw_text,found_at,status,signal_type,company,domain,requirement,
            roles,skills,location,contact_name,contact_title,contact_email,deadline,urgency,confidence,
@@ -144,7 +155,7 @@ def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, 
         (key, source, url, text[:8000], store.now(), status, a["signal_type"], a["company"], a["domain"],
          a["requirement"], json.dumps(a["roles"]), json.dumps(a["skills"]), a["location"], a["contact_name"],
          a["contact_title"], a["contact_email"], a["deadline"], a["urgency"], a["confidence"], total, tier,
-         json.dumps(bd), a["analysis_mode"], _notice_metadata(notice, a) if notice or analysis else None))
+         json.dumps(bd), a["analysis_mode"], metadata))
     if sid and automatic and count_scan and (a["hard_rejected"] or not a["relevant"]):
         scan_state["unqualified_filtered"] = scan_state.get("unqualified_filtered", 0) + 1
     if sid and automatic and count_scan and a["supplier_page"]:
@@ -152,6 +163,53 @@ def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, 
     elif sid and automatic and count_scan and a["closed_notice"]:
         scan_state["closed_notices_filtered"] = scan_state.get("closed_notices_filtered", 0) + 1
     return sid or None
+
+
+def _refresh_incomplete_post(url, text, source):
+    """Requalify only an automatically rejected incomplete public excerpt.
+
+    Never merge distinct posts or text fragments from an old excerpt. Replaces
+    only the same canonical post with new, independently qualifying evidence.
+    User-modified records, deleted records, drafts and CRM history are locked.
+    """
+    key = store.make_key(url, "")
+    row = store.one("""SELECT * FROM signals s WHERE key=? AND status='ignored'
+                      AND NOT EXISTS (SELECT 1 FROM drafts WHERE signal_id=s.id)
+                      AND NOT EXISTS (SELECT 1 FROM sales_opportunities WHERE signal_id=s.id)""", (key,))
+    if not row:
+        return False
+    previous = json.loads(row["notice"] or "{}")
+    if not previous.get("retry_incomplete_excerpt"):
+        return False
+    old = row["raw_text"] or ""
+    if text == old or (len(text) <= len(old) and not (
+            qualification.is_vendor_network(text) and not qualification.is_vendor_network(old))):
+        return False
+    # Avoid repeated model calls for snippets that still lack buyer evidence.
+    decision, _ = qualification.evaluate(text, "project_work")
+    if not decision:
+        return False
+    a = agent.analyze(text, url, require_buyer=True)
+    if not a["relevant"] or a["hard_rejected"] or a["supplier_page"] or a["closed_notice"]:
+        return False
+    total, tier, bd = agent.score(dict(a, evidence_level="linked"))
+    with store.transaction() as c:
+        current = c.execute("SELECT status, notice, raw_text FROM signals WHERE id=?", (row["id"],)).fetchone()
+        if (not current or current["status"] != "ignored" or current["notice"] != row["notice"]
+                or current["raw_text"] != row["raw_text"]
+                or c.execute("SELECT 1 FROM drafts WHERE signal_id=?", (row["id"],)).fetchone()
+                or c.execute("SELECT 1 FROM sales_opportunities WHERE signal_id=?", (row["id"],)).fetchone()):
+            return False
+        c.execute("""UPDATE signals SET source=?, url=?, raw_text=?, status='new', signal_type=?, company=?,
+                   domain=?, requirement=?, roles=?, skills=?, location=?, contact_name=?, contact_title=?,
+                   contact_email=?, deadline=?, urgency=?, confidence=?, score=?, tier=?, breakdown=?,
+                   analysis_mode=?, notice=? WHERE id=?""",
+                  (source, url, text[:8000], a["signal_type"], a["company"], a["domain"], a["requirement"],
+                   json.dumps(a["roles"]), json.dumps(a["skills"]), a["location"], a["contact_name"],
+                   a["contact_title"], a["contact_email"], a["deadline"], a["urgency"], a["confidence"],
+                   total, tier, json.dumps(bd), a["analysis_mode"], _notice_metadata(None, a), row["id"]))
+        store.audit(c, "discovery", "public_post_requalified", detail=f"Lead #{row['id']}: stronger indexed buyer evidence")
+    return True
 
 
 def ingest_paste(text, url=""):
@@ -518,22 +576,37 @@ def scan(max_new=60, _reserved=False):
                 if sources.is_job_board(res.get("url", ""), label):
                     scan_state["job_board_filtered"] += 1
                     continue
-                if ("LinkedIn" in label or sources.is_linkedin(res.get("url", ""))) and not sources.is_linkedin_post(res.get("url", "")):
+                linkedin = sources.is_linkedin_post(res.get("url", ""))
+                if ("LinkedIn" in label or sources.is_linkedin(res.get("url", ""))) and not linkedin:
+                    scan_state["linkedin_nonpost_filtered"] += 1
                     continue
                 if done >= ceiling:
                     break
                 if not res.get("url"):
                     continue
+                if linkedin:
+                    scan_state["linkedin_public_posts"] += 1
                 key = store.make_key(res["url"], "")
-                if store.signal_exists(res["url"], "", key):
+                duplicate = store.signal_exists(res["url"], "", key)
+                if duplicate and not linkedin:
                     continue
                 text = res["title"] + "\n" + res["snippet"]
-                if sources.is_linkedin_post(res["url"]):
+                if linkedin:
                     for extra in res.get("extra_snippets", [])[:3]:
                         if isinstance(extra, str) and extra.strip() and extra not in text:
                             # Do not append separate replies or unrelated poster/comment contact data.
                             if not re.search(r"\b(?:comments?|replies)\s*[:\n]|\bview all \d+ comments\b", extra, re.I):
                                 text += "\n" + extra[:1000]
+                if duplicate:
+                    scan_state["linkedin_public_duplicates"] += 1
+                    if _refresh_incomplete_post(res["url"], text, label):
+                        scan_state["linkedin_public_refreshed"] += 1
+                        scan_state["relevant"] += 1
+                        relevant += 1
+                        done += 1
+                        if qualification.is_vendor_network(text):
+                            scan_state["linkedin_network_prospects"] += 1
+                    continue
                 notice = None
                 if reader and notice_budget and not sources.is_linkedin(res["url"]):
                     notice_budget -= 1
@@ -552,6 +625,12 @@ def scan(max_new=60, _reserved=False):
                 if row["status"] == "new":
                     scan_state["relevant"] += 1
                     relevant += 1
+                    if linkedin:
+                        scan_state["linkedin_public_qualified"] += 1
+                        if qualification.is_vendor_network(text):
+                            scan_state["linkedin_network_prospects"] += 1
+                elif linkedin:
+                    scan_state["linkedin_public_filtered"] += 1
             count = f"Google published {published} entries, {len(results)} usable" if published is not None else f"{len(results)} results"
             _log(f"{label}: {count}, {fresh} new, {relevant} qualified")
             successful_sources += 1
@@ -570,18 +649,28 @@ def scan(max_new=60, _reserved=False):
         queries = config.queries() if have_brave else []
         business = [q for q in queries if q.get("priority") == "business"]
         if business:
-            # Rotate through a bounded batch per scan (provider quota is finite).
-            start = int(store.kv_get("business_query_cursor", "0")) % len(business)
+            # Keep a small quota for recurring vendor invitations each run and
+            # rotate the remaining technology/project topics within the existing budget.
             limit = min(len(business), max(1, min(16, config.num("BUSINESS_QUERIES_PER_SCAN", 12))))
+            core = [q for q in business if q.get("core")]
+            rotating = [q for q in business if not q.get("core")]
+            # Even a reduced per-run budget must rotate all topics over time.
+            if limit == 1:
+                rotating, core = business, []
+            core_limit = min(len(core), limit // 2 if rotating else limit)
+            core_start = int(store.kv_get("business_core_cursor", "0")) % max(1, len(core))
+            start = int(store.kv_get("business_query_cursor", "0")) % max(1, len(rotating))
             business_ceiling = min(max_new, done + max(1, int(max_new * .6)))
-            for offset in range(limit):
+            batch = [(core[(core_start+i) % len(core)], "business_core_cursor", (core_start+i) % len(core) + 1)
+                     for i in range(core_limit)]
+            batch += [(rotating[(start+i) % len(rotating)], "business_query_cursor", (start+i) % len(rotating) + 1)
+                      for i in range(min(limit-core_limit,len(rotating)))]
+            for q, cursor, next_index in batch:
                 if done >= business_ceiling:
                     break
-                index = (start + offset) % len(business)
-                q = business[index]
                 search(q["q"], q["label"], q.get("freshness", "pm"), count=15,
-                       ceiling=min(business_ceiling, done + 5))
-                store.kv_set("business_query_cursor", str(index + 1))
+                       ceiling=min(business_ceiling, done + (8 if "LinkedIn" in q["label"] else 5)))
+                store.kv_set(cursor, str(next_index))
                 scan_state["business_queries_run"] += 1
         tender_ceiling = min(done + 10, max_new)
         for q in queries:
@@ -664,6 +753,8 @@ def _begin_scan():
                       notices_read=0, pdf_notices_read=0, notices_unavailable=0,
                       vendor_pages_filtered=0, closed_notices_filtered=0, unqualified_filtered=0, business_queries_run=0, job_board_filtered=0,
                       linkedin_provider_received=0, linkedin_provider_qualified=0,
+                      linkedin_public_posts=0, linkedin_public_duplicates=0, linkedin_public_filtered=0,
+                      linkedin_public_qualified=0, linkedin_nonpost_filtered=0, linkedin_network_prospects=0, linkedin_public_refreshed=0,
                       official_notices_saved=0, official_notices_updated=0,
                       started=store.now(), finished="", outcome=None)
 

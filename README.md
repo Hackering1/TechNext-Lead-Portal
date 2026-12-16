@@ -73,7 +73,15 @@ crawl, scrape or bypass LinkedIn. The LinkedIn discovery topics search public,
 provider-indexed post permalinks only. They are deliberately short intent-led
 queries (C2C, staffing partners, vendor onboarding, recruitment agencies, RPO,
 resource augmentation and implementation partners), rotated ahead of generic
-alerts. Search results are necessarily incomplete; zero results does not mean
+alerts. Four high-value public-index queries cover staffing/vendor invitations,
+recruitment partner onboarding, recurring C2C networks and distribution lists.
+They use a portion of the existing query budget; other topics rotate. Explicit
+vendor invitations for recurring business are partnership prospects, not confirmed
+project orders. Public-index matches, duplicates, rejected items, non-post search
+results and newly qualified posts are shown separately from authorized feed results.
+A newly rejected, incomplete public excerpt can be requalified if a later index
+result supplies stronger buyer evidence for the same post; human-reviewed,
+explicitly excluded, expired, deleted and CRM/draft records are not reopened. Search results are necessarily incomplete; zero results does not mean
 zero opportunities exist in LinkedIn. Public search coverage and approved feed
 access are distinct.
 
