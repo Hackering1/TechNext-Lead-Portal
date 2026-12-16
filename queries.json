@@ -1,7 +1,13 @@
 [
   {
     "label": "LinkedIn ERP project requests",
-    "q": "site:linkedin.com/posts \"ERP partner\"",
+    "q": "site:linkedin.com \"ERP partner\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "IT staffing buyers",
+    "q": "\"looking for\" \"IT staffing partner\"",
     "priority": "business",
     "freshness": "pm"
   },
@@ -12,8 +18,20 @@
     "freshness": "pm"
   },
   {
+    "label": "Vendor registration",
+    "q": "\"vendor onboarding\" \"staffing\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
     "label": "LinkedIn staffing requirements",
-    "q": "site:linkedin.com/posts \"C2C\" \"requirement\"",
+    "q": "site:linkedin.com \"C2C\" \"requirement\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "Technology outsourcing",
+    "q": "\"looking for\" \"software development partner\"",
     "priority": "business",
     "freshness": "pm"
   },
@@ -24,8 +42,20 @@
     "freshness": "pm"
   },
   {
+    "label": "Data and BI project buyers",
+    "q": "\"implementation partner\" \"Power BI\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
     "label": "LinkedIn staffing partnerships",
-    "q": "site:linkedin.com/posts \"staffing partner\"",
+    "q": "site:linkedin.com \"staffing partner\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "Recruitment process outsourcing",
+    "q": "\"request for proposal\" \"recruitment process outsourcing\"",
     "priority": "business",
     "freshness": "pm"
   },
@@ -36,8 +66,20 @@
     "freshness": "pm"
   },
   {
+    "label": "ERP implementation buyers",
+    "q": "\"looking for\" \"ERP partner\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
     "label": "LinkedIn recruitment vendors",
-    "q": "site:linkedin.com/posts \"recruitment vendor\"",
+    "q": "site:linkedin.com \"recruitment vendor\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
+    "label": "Technology vendor collaboration",
+    "q": "\"vendor collaboration\" \"staffing\"",
     "priority": "business",
     "freshness": "pm"
   },
@@ -48,8 +90,14 @@
     "freshness": "pm"
   },
   {
+    "label": "Business application project requests",
+    "q": "\"request for proposal\" \"application development\"",
+    "priority": "business",
+    "freshness": "pm"
+  },
+  {
     "label": "LinkedIn resource augmentation",
-    "q": "site:linkedin.com/posts \"staff augmentation\"",
+    "q": "site:linkedin.com \"staff augmentation\"",
     "priority": "business",
     "freshness": "pm"
   },
@@ -61,7 +109,7 @@
   },
   {
     "label": "LinkedIn C2H opportunities",
-    "q": "site:linkedin.com/posts \"C2H\" \"requirement\"",
+    "q": "site:linkedin.com \"C2H\" \"requirement\"",
     "priority": "business",
     "freshness": "pm"
   },
@@ -73,37 +121,7 @@
   },
   {
     "label": "LinkedIn technology projects",
-    "q": "site:linkedin.com/posts \"implementation partner\"",
-    "priority": "business",
-    "freshness": "pm"
-  },
-  {
-    "label": "IT staffing buyers",
-    "q": "\"looking for\" \"IT staffing partner\"",
-    "priority": "business",
-    "freshness": "pm"
-  },
-  {
-    "label": "Vendor registration",
-    "q": "\"vendor onboarding\" \"staffing\"",
-    "priority": "business",
-    "freshness": "pm"
-  },
-  {
-    "label": "Technology outsourcing",
-    "q": "\"looking for\" \"software development partner\"",
-    "priority": "business",
-    "freshness": "pm"
-  },
-  {
-    "label": "Data and BI project buyers",
-    "q": "\"implementation partner\" \"Power BI\"",
-    "priority": "business",
-    "freshness": "pm"
-  },
-  {
-    "label": "Recruitment process outsourcing",
-    "q": "\"request for proposal\" \"recruitment process outsourcing\"",
+    "q": "site:linkedin.com \"implementation partner\"",
     "priority": "business",
     "freshness": "pm"
   },

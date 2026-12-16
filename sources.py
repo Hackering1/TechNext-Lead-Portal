@@ -35,7 +35,7 @@ def is_linkedin_post(url):
         return bool(p.scheme == "https" and (host == "linkedin.com" or host.endswith(".linkedin.com"))
                     and not p.username and not p.password and p.port in (None, 443)
                     and (p.path.startswith("/posts/") or p.path.startswith("/feed/update/"))
-                    and re.search(r"(?:activity-|urn:li:(?:activity|share|ugcPost):)\d+", p.path))
+                    and re.search(r"(?:activity-|share-|ugcPost-|urn:li:(?:activity|share|ugcPost):)\d+(?:[-/]|$)", p.path, re.I))
     except (ValueError, TypeError):
         return False
 

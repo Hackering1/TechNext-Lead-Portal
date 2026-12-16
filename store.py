@@ -208,9 +208,9 @@ def make_key(url, text):
         parts = urlsplit(url)
         host = (parts.hostname or "").lower().rstrip(".")
         if host == "linkedin.com" or host.endswith(".linkedin.com"):
-            activity = re.search(r"(?:activity-|urn:li:activity:)([0-9]+)", parts.path, re.I)
+            activity = re.search(r"(?:urn:li:)?(activity|share|ugcPost)[:-]([0-9]+)(?:[-/]|$)", parts.path, re.I)
             if activity and (parts.path.startswith("/posts/") or parts.path.startswith("/feed/update/")):
-                return hashlib.sha1(("linkedin-activity:" + activity[1]).encode("utf-8")).hexdigest()
+                return hashlib.sha1(("linkedin-" + activity[1].lower() + ":" + activity[2]).encode("utf-8")).hexdigest()
         query = [(name, value) for name, value in parse_qsl(parts.query, keep_blank_values=True)
                  if not name.lower().startswith("utm_")
                  and name.lower() not in {"gclid", "fbclid", "msclkid"}]
@@ -231,10 +231,10 @@ def signal_exists(url, text, key):
     if url:
         try:
             parsed = urlsplit(url)
-            if (parsed.hostname or "").lower().rstrip(".").endswith("linkedin.com"):
-                activity = re.search(r"(?:activity-|urn:li:activity:)([0-9]+)", parsed.path, re.I)
+            if ((parsed.hostname or "").lower().rstrip(".") == "linkedin.com" or (parsed.hostname or "").lower().rstrip(".").endswith(".linkedin.com")):
+                activity = re.search(r"(?:urn:li:)?(activity|share|ugcPost)[:-]([0-9]+)(?:[-/]|$)", parsed.path, re.I)
                 if activity:
-                    for row in rows("SELECT url FROM signals WHERE url LIKE ?", ("%" + activity[1] + "%",)):
+                    for row in rows("SELECT url FROM signals WHERE url LIKE ?", ("%" + activity[2] + "%",)):
                         if make_key(row["url"], "") == key:
                             return True
         except ValueError:

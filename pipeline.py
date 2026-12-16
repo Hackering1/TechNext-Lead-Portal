@@ -471,7 +471,7 @@ def scan(max_new=60, _reserved=False):
             fresh = 0
             relevant = 0
             for res in results:
-                if "LinkedIn" in label and not sources.is_linkedin_post(res.get("url", "")):
+                if ("LinkedIn" in label or sources.is_linkedin(res.get("url", ""))) and not sources.is_linkedin_post(res.get("url", "")):
                     continue
                 if done >= ceiling:
                     break

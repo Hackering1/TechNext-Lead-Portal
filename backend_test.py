@@ -1049,6 +1049,22 @@ class LinkedInLeadQualityChecks(unittest.TestCase):
             read.assert_not_called()
             fetch.assert_not_called()
 
+    def test_linkedin_shared_post_permalink_and_dedup(self):
+        from app import app
+        c = app.test_client()
+        raw = "Looking for an ERP partner: business seeks an AI-enabled ERP with analytics. Send product overview."
+        urls = ["https://www.linkedin.com/posts/example_erp-share-1234567890123456789-abcd/?utm_source=share",
+                "https://www.linkedin.com/feed/update/urn:li:share:1234567890123456789/"]
+        with patch("agent.llm_json", return_value=None), patch("sources.fetch_page") as fetch:
+            response = c.post("/api/signals/linkedin", json={"items":[{"url":url,"text":raw} for url in urls]})
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.get_json()["qualified"],1)
+            self.assertEqual(response.get_json()["duplicates"],1)
+            fetch.assert_not_called()
+        self.assertTrue(sources.is_linkedin_post("https://www.linkedin.com/posts/example_erp-ugcPost-1234567890123456789-abcd/"))
+        self.assertFalse(sources.is_linkedin_post("https://www.linkedin.com/in/example-share-1234567890123456789"))
+        self.assertNotEqual(store.make_key(urls[0],""), store.make_key("https://www.linkedin.com/feed/update/urn:li:activity:1234567890123456789/",""))
+
     def test_business_query_rotation_searches_before_generic_alerts(self):
         queries=[{"q":"specific vendor phrase "+str(i),"label":"Business "+str(i),"priority":"business","freshness":"pm"} for i in range(4)]
         with patch.dict(os.environ,{"BRAVE_API_KEY":"mock", "BUSINESS_QUERIES_PER_SCAN":"2","DOMAIN_AUTO_DISCOVERY":"0"}), \
