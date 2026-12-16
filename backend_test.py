@@ -157,6 +157,37 @@ class Checks(unittest.TestCase):
                 for key,value in [('DATABASE_ENGINE','sqlite'),('DATABASE_URL',''),('PRODUCTION','0'),('DRY_RUN','0'),('LIVE_SEND_ENABLED','1'),('AUTO_SEND','1'),('EXTERNAL_OUTREACH_ENABLED','1'),('REPLY_SYNC_ENABLED','1'),('SCAN_EVERY_HOURS','1'),('FETCH_PAGES','1'),('HTTPS_ONLY','0'),('SECRET_KEY','')]:
                     with self.subTest(key=key), patch.dict(os.environ,{key:value}):
                         with self.assertRaises(RuntimeError): security.startup_check('0.0.0.0')
+    def test_render_internal_pilot_sends_only_to_the_approved_sender_inbox(self):
+        env = {
+            'RENDER': '1', 'RENDER_STAGING': '1', 'RENDER_INTERNAL_MAIL_PILOT': '1',
+            'PRODUCTION': '1', 'DATABASE_ENGINE': 'postgresql', 'DATABASE_URL': 'postgresql://example.invalid/db',
+            'DRY_RUN': '0', 'AUTO_SEND': '0', 'LIVE_SEND_ENABLED': '1', 'EXTERNAL_OUTREACH_ENABLED': '0',
+            'REPLY_SYNC_ENABLED': '0', 'SCAN_EVERY_HOURS': '0', 'FETCH_PAGES': '0', 'HTTPS_ONLY': '1',
+            'SECRET_KEY': 'x'*64, 'PROFILE_CONFIRMED': '1', 'SENDER_NAME': 'QA Operator',
+            'COMPANY_ADDRESS': '100 Example Road', 'MS_TENANT_ID': 'tenant', 'MS_CLIENT_ID': 'client',
+            'MS_CLIENT_SECRET': 'secret', 'MS_SENDER': 'pilot@company.test',
+            'LIVE_TEST_RECIPIENTS': 'pilot@company.test', 'SEND_VIA': 'graph',
+        }
+        internal = self.draft('Company', 'company.test', 'pilot@company.test')
+        external = self.draft('Buyer', 'buyer.test', 'procurement@buyer.test')
+        body = 'QA Operator, 100 Example Road. Reply unsubscribe to opt out.'
+        for draft_id in (internal, external):
+            store.run('UPDATE drafts SET body=? WHERE id=?', (body, draft_id))
+        with (patch.dict(os.environ, env), patch('store.engine', return_value='sqlite'),
+              patch('security.accounts', return_value={'reviewer': {'role': 'approver'}}),
+              patch('mailer.in_window', return_value=True), patch('mailer._graph_send') as transport):
+            security.startup_check('0.0.0.0')
+            for settings in ({'LIVE_TEST_RECIPIENTS': 'pilot@company.test,procurement@buyer.test'},
+                             {'EXTERNAL_OUTREACH_ENABLED': '1'}, {'AUTO_SEND': '1'}):
+                with patch.dict(os.environ, settings), self.assertRaises(RuntimeError):
+                    security.startup_check('0.0.0.0')
+            self.assertEqual(mailer.approve(external, 'reviewer')[1], 400)
+            self.assertIn('no longer approved', mailer.send_next(internal, expected_dry_run=False))
+            transport.assert_not_called()
+            self.assertEqual(mailer.approve(internal, 'reviewer')[1], 200)
+            self.assertEqual(mailer.send_next(internal, expected_dry_run=False, actor='reviewer'), 'sent')
+            transport.assert_called_once_with('pilot@company.test', 'Test', body)
+
     def test_render_requires_named_accounts(self):
         with patch.dict(os.environ,{'RENDER':'1','RENDER_STAGING':'1','PRODUCTION':'1','DATABASE_ENGINE':'postgresql','DATABASE_URL':'postgresql://example.invalid/db','DRY_RUN':'1','AUTO_SEND':'0','LIVE_SEND_ENABLED':'0','EXTERNAL_OUTREACH_ENABLED':'0','REPLY_SYNC_ENABLED':'0','SCAN_EVERY_HOURS':'0','FETCH_PAGES':'0','HTTPS_ONLY':'1','SECRET_KEY':'x'*64}), patch('security.accounts',return_value={}):
             with self.assertRaisesRegex(RuntimeError,'named accounts'):
