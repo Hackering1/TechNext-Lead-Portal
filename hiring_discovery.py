@@ -33,22 +33,26 @@ CONTACT_CUE = re.compile(
     r"\b(?:e-?mail|contact|call|whatsapp|tel(?:ephone)?|phone|reach out|send|share|apply|forward)\b", re.I,
 )
 SITE_CONTACT = re.compile(r"\b(?:privacy policy|report this job|help cent(?:er|re)|website support)\b", re.I)
+TIMESTAMP_PREFIX = re.compile(r"^\s*(?:\d{1,2}:)?\d{1,2}\s*(?:AM|PM)\b\s*", re.I)
+ROLE_SUFFIX = re.compile(r"\s+with\s+\d+\b.*|\s*[|–—]\s*.*|\s+-\s+.*|\s+Job (?:at|for)\s+.*", re.I)
 NUMBER = re.compile(r"(?<![\w/-])(?:\+\d{1,3}[ -]?)?(?:\(\d{2,4}\)[ -]?|\d{2,5}[ -])?\d(?:[ -]?\d){8,11}(?![\w/-])")
 EMPLOYER = re.compile(
     r"(?im)\b(?:company|employer|hiring organisation|hiring organization)\s*:\s*([^\n;|]{2,90}?)(?:\.\s+(?=[A-Z])|[\n;|]|$)"
     r"|\b([\w][\w &.'-]{1,75}?)\s+(?:is hiring|is seeking|is recruiting|is looking for)\b",
 )
-QUERY_SCOPE = ("India (\"software engineer\" OR \"IT support\" OR BPO OR \"customer service\" OR staffing "
-               "OR telecom OR fibre OR logistics OR warehouse OR \"supply chain\")")
-QUERY_PARTNERS = ('("looking for staffing partners" OR "recruitment vendors" OR "vendor empanelment" '
-                  'OR "manpower agency" OR "seeking logistics partners" OR "outsourcing partner") '
-                  '(IT OR BPO OR telecom OR logistics OR staffing) India')
+QUERY_SCOPE = '("software engineer" OR BPO OR staffing OR telecom OR logistics OR warehouse)'
 QUERIES = (
-    ("LinkedIn partner requests", "site:linkedin.com/posts " + QUERY_PARTNERS),
-    ("LinkedIn hiring posts", "(site:linkedin.com/posts OR site:linkedin.com/jobs/view) (hiring OR openings) " + QUERY_SCOPE),
-    ("Naukri vacancies", "site:naukri.com/job-listings " + QUERY_SCOPE),
-    ("Indeed vacancies", "site:in.indeed.com/viewjob " + QUERY_SCOPE),
-    ("foundit vacancies", "site:foundit.in/job " + QUERY_SCOPE),
+    ("LinkedIn partner requests", 'site:linkedin.com ("looking for staffing partners" OR "recruitment vendors" '
+     'OR "vendor empanelment" OR "outsourcing partners" OR "logistics partners") India',
+     'site:linkedin.com/posts "looking for staffing partners"'),
+    ("LinkedIn hiring posts", "site:linkedin.com/jobs/view " + QUERY_SCOPE + " India",
+     'site:linkedin.com/jobs "customer service" India'),
+    ("Naukri vacancies", "site:naukri.com " + QUERY_SCOPE,
+     'site:naukri.com "job description" "BPO"'),
+    ("Indeed vacancies", "site:in.indeed.com " + QUERY_SCOPE,
+     'site:in.indeed.com/viewjob warehouse "job description"'),
+    ("foundit vacancies", "site:foundit.in/job " + QUERY_SCOPE,
+     'site:foundit.in "Job Description" telecom'),
 )
 
 
@@ -101,9 +105,14 @@ def _company(title, text, board, job):
         name = match[1].strip()
     else:
         return ""
+    name = TIMESTAMP_PREFIX.sub("", name)
     if re.match(r"(?i)^(?:we|our team|the company|client|confidential|naukri|linkedin|indeed|foundit)\b", name):
         return ""
     return name
+
+
+def role_title(title):
+    return ROLE_SUFFIX.sub("", title).strip()
 
 
 def qualify(result):
@@ -129,7 +138,7 @@ def qualify(result):
         start = (partner or hiring).start()
         requirement = " ".join(evidence[start:start + 290].split()).rstrip(" .…")
     else:
-        requirement = re.split(r"\s*[|–—]\s*|\s+-\s+|\s+Job (?:at|for)\s+", title, maxsplit=1, flags=re.I)[0].strip()
+        requirement = role_title(title)
     contact_text = "\n".join(filter(None, (snippet, supplemental)))
     contact = agent.notice_contact(contact_text, designated_only=True)
     if board == "LinkedIn" and "name" not in contact and re.search(r"\b(?:DM|message|contact) me\b", snippet, re.I):

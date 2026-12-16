@@ -410,7 +410,7 @@ def scan(max_new=60, _reserved=False):
             collect(results, label, max_new if ceiling is None else ceiling, fetch_pages)
 
         if have_brave:
-            for label, query in hiring_discovery.QUERIES:
+            for label, query, fallback in hiring_discovery.QUERIES:
                 if done >= max_new:
                     break
                 try:
@@ -421,6 +421,15 @@ def scan(max_new=60, _reserved=False):
                     continue
                 successful_sources += 1
                 candidates = [candidate for result in results if (candidate := hiring_discovery.qualify(result))]
+                if not candidates:
+                    try:
+                        retry = sources.web_search(fallback, "pm", count=8, extra_snippets=True)
+                    except Exception:
+                        scan_state["errors"] += 1
+                        _log(f"{label}: fallback search unavailable")
+                    else:
+                        results += retry
+                        candidates = [candidate for result in retry if (candidate := hiring_discovery.qualify(result))]
                 candidates.sort(key=lambda item: item[3]["signal_type"] != "staffing_partnership")
                 fresh = partners = 0
                 for board, url, text, analysis in candidates:
@@ -433,6 +442,15 @@ def scan(max_new=60, _reserved=False):
                 scan_state["new"] += fresh
                 scan_state["relevant"] += fresh
                 _log(f"{label}: {len(results)} search results, {fresh} new leads, {partners} partner requests")
+            for lead in store.rows(
+                "SELECT id, company, requirement FROM signals WHERE source='foundit' "
+                "AND status='new' AND analysis_mode='rules' AND signal_type='staffing_requirement' ORDER BY id DESC LIMIT 100"
+            ):
+                company = hiring_discovery.TIMESTAMP_PREFIX.sub("", lead["company"] or "")
+                requirement = hiring_discovery.role_title(lead["requirement"] or "")
+                if company and company != lead["company"]:
+                    store.run("UPDATE signals SET company=?, requirement=? WHERE id=? AND company=? AND requirement=?",
+                              (company, requirement, lead["id"], lead["company"], lead["requirement"]))
 
         # Reserve part of the global budget for Brave when both sources are enabled.
         rss_limit = max(1, max_new // 2) if have_brave else max_new
