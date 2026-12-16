@@ -65,7 +65,7 @@ def _notice_metadata(notice, analysis):
         "contact": analysis["notice_contact"],
         "closed": analysis.get("closed_notice", False),
         "deadline_verified": bool(notice and analysis.get("deadline")),
-        "quality_version": 2,
+        "quality_version": 3,
     })
 
 
@@ -137,10 +137,12 @@ def _review_existing_notices(reader):
     candidates = store.rows("""
         SELECT id, url, raw_text, requirement, roles, skills, deadline, notice FROM signals AS s
         WHERE s.status='new' AND COALESCE(s.notice, '') NOT LIKE ?
-          AND s.source <> 'paste' AND s.url <> ''
+          AND (s.source <> 'paste' OR (s.notice IS NOT NULL AND COALESCE(s.deadline, '')=''))
+          AND s.url <> ''
           AND NOT EXISTS (SELECT 1 FROM drafts WHERE signal_id=s.id)
-        ORDER BY CASE WHEN s.id > ? THEN 0 ELSE 1 END, s.id LIMIT 6
-    """, ('%"quality_version": 2%', after))
+        ORDER BY CASE WHEN s.id > ? THEN 0 ELSE 1 END,
+                 CASE WHEN s.source='paste' THEN 0 ELSE 1 END, s.id LIMIT 6
+    """, ('%"quality_version": 3%', after))
     for row in candidates:
         sid = row["id"]
         store.kv_set("discovery_notice_cursor", str(sid))
@@ -167,7 +169,7 @@ def _review_existing_notices(reader):
                 c.execute("UPDATE signals SET status='ignored', notice=?, deadline=? WHERE id=?",
                           (metadata, analysis.get("deadline") or row["deadline"], sid))
                 store.audit(c, "discovery", filtered, detail=f"Lead #{sid}")
-            elif analysis["relevant"]:
+            elif analysis["relevant"] or (analysis["deadline"] and current["source"] == "paste"):
                 c.execute("""
                     UPDATE signals SET notice=?, requirement=?, roles=?, skills=?, deadline=?,
                     contact_name=COALESCE(NULLIF(contact_name, ''), ?),

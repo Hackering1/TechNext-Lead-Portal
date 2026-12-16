@@ -601,6 +601,10 @@ class HybridDiscoveryChecks(unittest.TestCase):
         )
         self.assertEqual(notice_deadline(notice), "2027-01-20")
         self.assertEqual(notice_deadline("Closing date: December 4 2026"), "2026-12-04")
+        self.assertEqual(notice_deadline(
+            "Submission of Tender and Closing Date: Enclose the completed tender in an envelope and place it in "
+            "the tender box at the designated address before 12.00 noon on 8 January 2027."
+        ), "2027-01-08")
         with patch("agent.opportunity_today", return_value="2027-01-21"):
             result = analyze(notice, require_buyer=True, original_notice=True)
             self.assertTrue(result["closed_notice"])
