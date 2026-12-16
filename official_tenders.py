@@ -194,7 +194,8 @@ def _uk_notice(release, now):
     return {
         "company": str(buyer["name"]).strip(), "domain": domain_discovery._host(website),
         "title": title, "requirement": " ".join((description or title).split())[:300],
-        "url": url, "notice": {"format": "feed", "url": url}, "deadline": end.date().isoformat(),
+        "url": url, "notice": {"format": "feed", "url": url, "text": description or title},
+        "deadline": end.date().isoformat(),
         "closes_at": end, "contact": _party_contact(party), "identity": f"fts:{release_id}",
     }
 

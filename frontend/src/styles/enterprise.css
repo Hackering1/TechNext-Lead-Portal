@@ -166,3 +166,4 @@ progress::-webkit-progress-bar{background:var(--subtle);border-radius:99px}progr
     grid-auto-columns: minmax(0, 1fr);
   }
 }
+.lead-source-evidence{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}.domain-workspace h4{font-size:13px;margin:12px 0 0}

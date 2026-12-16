@@ -177,7 +177,11 @@ def list_signals():
             SELECT 1 FROM sales_opportunities o WHERE o.signal_id=signals.id AND o.stage IN ('won','lost')
         )"""
         args.append(pipeline.agent.opportunity_today())
-    elif st != "all":
+    elif st == "deleted":
+        sql += " AND status IN ('deleted:new','deleted:drafted')"
+    elif st == "all":
+        sql += " AND status NOT LIKE 'deleted:%'"
+    else:
         sql += " AND status=?"
         args.append(st)
     if tier:
@@ -193,6 +197,41 @@ def list_signals():
     for s in out:
         s["draft_id"] = drafts.get(s["id"])
     return jsonify(out)
+
+
+@app.get("/api/signals/<int:sid>")
+@auth
+def signal_detail(sid):
+    row = store.one("SELECT * FROM signals WHERE id=?", (sid,))
+    return jsonify(pipeline.signal_view(row, include_evidence=True)) if row else bad("Lead not found.", 404)
+
+
+@app.post("/api/signals/<int:sid>/trash")
+@app.post("/api/signals/<int:sid>/restore")
+@require("operator", "approver", "admin")
+def change_lead_visibility(sid):
+    restoring = request.path.endswith("/restore")
+    with store.transaction() as c:
+        row = c.execute("SELECT status FROM signals WHERE id=?", (sid,)).fetchone()
+        if not row:
+            return bad("Lead not found.", 404)
+        status = row["status"]
+        if restoring:
+            if status not in pipeline.DELETED_STATES:
+                return jsonify(ok=True)
+            updated = pipeline.DELETED_STATES[status]
+        else:
+            if status in pipeline.DELETED_STATES:
+                return jsonify(ok=True)
+            if status not in pipeline.DELETED_STATES.values():
+                return bad("Only open leads can be deleted here.", 409)
+            if c.execute("""SELECT 1 FROM drafts WHERE signal_id=?
+                          AND status IN ('pending','approved','sending','uncertain')""", (sid,)).fetchone():
+                return bad("Resolve this lead’s active outreach in Approval center before deleting it.", 409)
+            updated = "deleted:" + status
+        c.execute("UPDATE signals SET status=? WHERE id=?", (updated, sid))
+        store.audit(c, actor(), "lead_restored" if restoring else "lead_deleted", detail=f"Lead #{sid}")
+    return jsonify(ok=True)
 
 
 @app.get("/api/opportunities")
@@ -267,7 +306,9 @@ def patch_signal(sid):
         if data["contact_email"] and not mailer.EMAIL_OK.fullmatch(data["contact_email"]):
             return bad("Enter a valid contact email or leave it blank.")
     with store.transaction() as c:
-        if not c.execute('SELECT 1 FROM signals WHERE id=?',(sid,)).fetchone(): return bad('Signal not found',404)
+        lead = c.execute('SELECT status FROM signals WHERE id=?',(sid,)).fetchone()
+        if not lead or lead["status"] in pipeline.DELETED_STATES:
+            return bad('Signal not found',404)
         if {'company','domain'} & data.keys() and c.execute("SELECT 1 FROM drafts WHERE signal_id=? AND status IN ('approved','sending','uncertain')",(sid,)).fetchone():
             return bad('Cancel queued approval before changing company identity.',409)
         c.execute(f"UPDATE signals SET {', '.join(k + '=?' for k in data)} WHERE id=?",(*data.values(),sid))
@@ -416,7 +457,8 @@ def export_leads():
     for row in store.rows('SELECT '+','.join('s.'+field for field in fields)+"""
         , s.source, s.raw_text, s.notice, o.stage AS sales_stage, o.owner AS sales_owner, o.next_action, o.follow_up_on,
           o.currency, o.estimate_minor, o.won_minor, o.closed_on, o.outcome_note
-        FROM signals s LEFT JOIN sales_opportunities o ON o.signal_id=s.id ORDER BY s.score DESC
+        FROM signals s LEFT JOIN sales_opportunities o ON o.signal_id=s.id
+        WHERE s.status NOT LIKE 'deleted:%' ORDER BY s.score DESC
     """):
         evidence = pipeline.signal_view({key: row.pop(key) for key in ('source','raw_text','notice')} | {'url': row['url']})
         row['original_notice_url'] = evidence['notice_url']

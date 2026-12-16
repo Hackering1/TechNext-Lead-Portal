@@ -20,6 +20,7 @@ import store
 scan_state = {"running": False, "log": [], "new": 0, "relevant": 0, "started": "", "finished": ""}
 _scan_lock = threading.Lock()
 _domain_lock = threading.Lock()
+DELETED_STATES = {"deleted:new": "new", "deleted:drafted": "drafted"}
 
 
 def _loads(v):
@@ -29,7 +30,7 @@ def _loads(v):
         return []
 
 
-def signal_view(row):
+def signal_view(row, *, include_evidence=False):
     r = dict(row)
     r["roles"], r["skills"] = _loads(r.get("roles")), _loads(r.get("skills"))
     try:
@@ -49,6 +50,29 @@ def signal_view(row):
     r["notice_deadline_verified"] = bool(metadata.get("deadline_verified"))
     if r.get("source") and r["source"] != "paste" and raw:
         r["notice_title"] = raw.split("\n", 1)[0].strip()[:300]
+    if include_evidence:
+        source = r.get("source") or ""
+        if source == "paste":
+            r["discovered_via"] = "Manual import"
+        elif source in official_tenders.SOURCE_LABELS:
+            r["discovered_via"] = "Official tender source"
+        elif source.startswith("Google Alerts / "):
+            r["discovered_via"] = source
+        elif source:
+            r["discovered_via"] = "Brave Search public index"
+        else:
+            r["discovered_via"] = "Source history unavailable"
+        text = metadata.get("source_text") or raw
+        if not metadata.get("source_text") and r.get("notice_title"):
+            text = raw.partition("\n")[2]
+        r["source_evidence"] = text.strip()[:8000]
+        r["source_evidence_kind"] = (
+            "original" if metadata.get("source_text")
+            else "import" if source == "paste"
+            else "excerpt"
+        )
+        if hiring_discovery.listing_url(r.get("url") or "")[0]:
+            r["listing_details"] = hiring_discovery.listing_details(r.get("notice_title", ""), raw)
     return r
 
 
@@ -69,6 +93,7 @@ def _notice_metadata(notice, analysis):
         "format": notice["format"] if notice else "excerpt",
         "url": notice["url"] if notice else "",
         "attachment_url": notice.get("attachment_url", "") if notice else "",
+        **({"source_text": notice["text"][:8000]} if notice and notice.get("text") else {}),
         "contact": analysis["notice_contact"],
         "closed": analysis.get("closed_notice", False),
         "deadline_verified": bool(notice and analysis.get("deadline")),
@@ -293,7 +318,7 @@ def _match_open_lead_websites(budget):
 def discover_domain(signal_id, actor="operator"):
     """Save a unique high match for an unchanged, open lead without drafts."""
     row = store.one("SELECT * FROM signals WHERE id=?", (signal_id,))
-    if not row:
+    if not row or row["status"] in DELETED_STATES:
         raise LookupError("Signal not found")
     if (row["domain"] or "").strip():
         return {"status":"existing","domain":row["domain"],"candidates":[]}
@@ -549,7 +574,7 @@ def start_scheduler():
 
 def find_contact(signal_id):
     row = store.one("SELECT * FROM signals WHERE id=?", (signal_id,))
-    if not row:
+    if not row or row["status"] in DELETED_STATES:
         raise ValueError("Signal not found")
     notice = signal_view(row)
     published = notice["notice_contact"]
@@ -587,7 +612,8 @@ def find_contact(signal_id):
         raise ValueError("Apollo returned a different email domain. Verify the contact manually.")
     with store.transaction() as c:
         current = c.execute("SELECT * FROM signals WHERE id=?", (signal_id,)).fetchone()
-        if not current or any(current[k]!=row[k] for k in ("company","domain","contact_email","contact_name","contact_title")):
+        if not current or current["status"] in DELETED_STATES or any(
+                current[k]!=row[k] for k in ("company","domain","contact_email","contact_name","contact_title")):
             raise ValueError("Lead changed during lookup. Reload and retry.")
         if c.execute("SELECT 1 FROM drafts WHERE signal_id=? AND status IN ('approved','sending','uncertain')",(signal_id,)).fetchone():
             raise ValueError("Cancel queued approval before changing contact details.")
@@ -603,7 +629,7 @@ class DraftConflict(ValueError):
 
 def make_draft(signal_id):
     row = store.one("SELECT * FROM signals WHERE id=?", (signal_id,))
-    if not row:
+    if not row or row["status"] in DELETED_STATES:
         raise ValueError("Signal not found")
     if agent.deadline_passed(row["deadline"]):
         raise DraftConflict("This opportunity’s deadline has passed.")
@@ -624,7 +650,7 @@ def make_draft(signal_id):
         current = c.execute("SELECT * FROM signals WHERE id=?", (signal_id,)).fetchone()
         draft_inputs = ("company", "domain", "requirement", "roles", "skills", "location",
                         "signal_type", "contact_email", "contact_name", "contact_title", "deadline")
-        if not current or any(current[key] != row[key] for key in draft_inputs):
+        if not current or current["status"] in DELETED_STATES or any(current[key] != row[key] for key in draft_inputs):
             raise DraftConflict("The lead changed while the draft was being written. Refresh and try again.")
         existing = c.execute("SELECT id FROM drafts WHERE signal_id=? AND status='pending'",(signal_id,)).fetchone()
         if existing:

@@ -36,6 +36,7 @@ SITE_CONTACT = re.compile(r"\b(?:privacy policy|report this job|help cent(?:er|r
 TIMESTAMP_PREFIX = re.compile(r"^\s*(?:\d{1,2}:)?\d{1,2}\s*(?:AM|PM)\b\s*", re.I)
 TIMESTAMP_IN_EXCERPT = re.compile(r"(?:^|(?<=[.!?])\s+)(?:\d{1,2}:)?\d{1,2}\s*(?:AM|PM)\b\s*", re.I)
 ROLE_SUFFIX = re.compile(r"\s+with\s+\d+\b.*|\s*[|–—]\s*.*|\s+-\s+.*|\s+Job (?:at|for)\s+.*", re.I)
+EXPERIENCE = re.compile(r"\b(\d{1,2}(?:\s*(?:[-–]|to)\s*\d{1,2}|\+)?)\s+years?\s+(?:of\s+)?(?:work\s+)?experience\b", re.I)
 NUMBER = re.compile(r"(?<![\w/-])(?:\+\d{1,3}[ -]?)?(?:\(\d{2,4}\)[ -]?|\d{2,5}[ -])?\d(?:[ -]?\d){8,11}(?![\w/-])")
 EMPLOYER = re.compile(
     r"(?im)\b(?:company|employer|hiring organisation|hiring organization)\s*:\s*([^\n;|]{2,90}?)(?:\.\s+(?=[A-Z])|[\n;|]|$)"
@@ -142,6 +143,19 @@ def _company(title, text, board, job, url):
 
 def role_title(title):
     return ROLE_SUFFIX.sub("", title).strip()
+
+
+def listing_details(title, text):
+    result = {}
+    if match := EXPERIENCE.search(title):
+        result["experience"] = f"{match[1]} years"
+    for key, pattern in (
+        ("work_mode", r"\b(?:work mode|work arrangement|work location)\s*:\s*(remote|hybrid|on.?site|in person|work from home)\b"),
+        ("employment_type", r"\b(?:employment type|job type)\s*:\s*(full.time|part.time|contract|temporary|permanent|internship)\b"),
+    ):
+        if match := re.search(pattern, text, re.I):
+            result[key] = match[1]
+    return result
 
 
 def qualify(result):
