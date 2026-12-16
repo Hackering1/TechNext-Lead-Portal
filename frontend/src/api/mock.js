@@ -62,7 +62,37 @@ if(salesMatch){
     return reply(mockDeal(lead));
   }
 }
-if(p==='/api/signals'&&m==='GET'){const st=url.searchParams.get('status')||'open',tier=url.searchParams.get('tier'),q=url.searchParams.get('q')?.toLowerCase();return reply(signals.filter(s=>(st==='all'||(st==='open'?['new','drafted'].includes(s.status):s.status===st))&&(!tier||s.tier===tier)&&(!q||JSON.stringify(s).toLowerCase().includes(q))).map(s=>({...s,draft_id:drafts.find(d=>d.signal_id===s.id&&['pending','approved'].includes(d.status))?.id||null})));}
+if(p==='/api/signals'&&m==='GET'){
+  const st=url.searchParams.get('status')||'open',tier=url.searchParams.get('tier'),q=url.searchParams.get('q')?.toLowerCase();
+  function visible(lead){
+    if(st==='deleted')return lead.status.startsWith('deleted:');
+    if(st==='all')return !lead.status.startsWith('deleted:');
+    return st==='open'?['new','drafted'].includes(lead.status):lead.status===st;
+  }
+  return reply(signals.filter(s=>visible(s)&&(!tier||s.tier===tier)&&(!q||JSON.stringify(s).toLowerCase().includes(q)))
+    .map(s=>({...s,draft_id:drafts.find(d=>d.signal_id===s.id&&['pending','approved'].includes(d.status))?.id||null})));
+}
+const detailMatch=p.match(/^\/api\/signals\/(\d+)(?:\/(trash|restore))?$/);
+if(detailMatch&&(m==='GET'||detailMatch[2]&&m==='POST')){
+  const lead=signals.find(s=>s.id===Number(detailMatch[1]));
+  if(!lead)return err('Lead not found.',404);
+  if(m==='GET'&&!detailMatch[2]){
+    return reply({...lead,discovered_via:'Mock data',source_evidence:lead.requirement,source_evidence_kind:'excerpt'});
+  }
+  if(detailMatch[2]==='restore'){
+    if(lead.status.startsWith('deleted:'))lead.status=lead.status.slice('deleted:'.length);
+    return ok();
+  }
+  if(detailMatch[2]==='trash'){
+    if(lead.status.startsWith('deleted:'))return ok();
+    if(!['new','drafted'].includes(lead.status))return err('Only open leads can be deleted here.',409);
+    if(drafts.some(d=>d.signal_id===lead.id&&['pending','approved','sending','uncertain'].includes(d.status))){
+      return err('Resolve active outreach in Approval center before deleting this lead.',409);
+    }
+    lead.status='deleted:'+lead.status;
+    return ok();
+  }
+}
 if(p==='/api/signals/paste'&&m==='POST'){let ids=[];for(const text of String(b.text||'').split('\n---\n')){const t=text.trim();if(t.length<15||signals.some(s=>s.requirement===t||b.url&&s.url===b.url))continue;const s=sample(nextSignal++,'Unverified company','',t,'C',45,'staffing_requirement','Staffing requirement','Unknown','');s.url=b.url||'';s.breakdown={type:25,skills:0,contact:0,timing:5,region:5,confidence:10};signals.push(s);ids.push(s.id);}return ids.length?reply({ids}):err('Nothing new to add. The text was empty, too short, or already in the portal.');}
 if(p==='/api/scan'&&m==='POST'){if(scanStarted&&Date.now()-scanStarted<15000)return reply({started:false});scanStarted=Date.now();return reply({started:true});}
 let match=p.match(/^\/api\/signals\/(\d+)(?:\/(find_contact|discover_domain|draft))?$/);if(match){const s=signals.find(x=>x.id===Number(match[1]));if(!s)return err('Signal not found',404);if(m==='PATCH'&&!match[2]){for(const k of ['company','domain','contact_name','contact_title','contact_email','status'])if(k in b)s[k]=b[k];return ok();}if(m==='POST'&&match[2]==='discover_domain'){if(s.domain)return reply({status:'existing',domain:s.domain,candidates:[]});return reply({status:'review',domain:'',candidates:[{domain:'candidate.example',url:'https://candidate.example/',title:'Fictional organization',snippet:'Mock website suggestion only',confidence:'review'}]});}if(m==='POST'&&match[2]==='find_contact'){s.contact_email=`talent@${s.domain||'unverified.example'}`;s.contact_name='Talent team';s.contact_title='Talent acquisition';return reply({name:s.contact_name});}if(m==='POST'&&match[2]==='draft'){let d=drafts.find(x=>x.signal_id===s.id&&['pending','approved'].includes(x.status));if(!d){d={id:nextDraft++,signal_id:s.id,to_email:s.contact_email,to_name:s.contact_name,subject:`Staffing support for ${s.company}`,body:`Hello,\n\nWe would welcome a conversation about your staffing needs. Could we discuss requirements and timelines?\n\nTechNext\nReply unsubscribe to opt out.`,notes:'Mock template — verify all details.',status:'pending',created_at:now(),dry_run:0};drafts.push(d);}s.status='drafted';return reply({draft_id:d.id});}}

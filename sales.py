@@ -124,7 +124,7 @@ def save(lead_id, body, actor):
     won = _amount(body, "won_value", currency) if stage == "won" else None
     with store.transaction() as c:
         lead = c.execute("SELECT status FROM signals WHERE id=?", (lead_id,)).fetchone()
-        if not lead:
+        if not lead or lead["status"].startswith("deleted:"):
             raise LookupError("Lead not found.")
         existing = c.execute("SELECT * FROM sales_opportunities WHERE signal_id=?", (lead_id,)).fetchone()
         if body["version"] != (existing["version"] if existing else 0):

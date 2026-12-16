@@ -375,6 +375,33 @@ class DomainDiscoveryChecks(unittest.TestCase):
 
 
 class HybridDiscoveryChecks(unittest.TestCase):
+    def test_lead_details_show_capture_method_and_delete_can_be_restored(self):
+        from app import app
+
+        client = app.test_client()
+        url = "https://www.naukri.com/job-listings-customer-support-example-services-123"
+        saved = "Customer Support with 1 to 4 years of experience\nEmployment type: Full-time\nWork mode: Hybrid"
+        sid = store.run("""INSERT INTO signals(company, status, source, url, raw_text)
+                           VALUES ('Example Services', 'drafted', 'Naukri', ?, ?)""", (url, saved))
+        listing = client.get(f"/api/signals/{sid}").get_json()
+        self.assertEqual(listing["discovered_via"], "Brave Search public index")
+        self.assertEqual(listing["source_evidence"], "Employment type: Full-time\nWork mode: Hybrid")
+        self.assertEqual(listing["listing_details"], {
+            "experience": "1 to 4 years", "employment_type": "Full-time", "work_mode": "Hybrid",
+        })
+        self.assertNotIn("source_evidence", client.get("/api/signals?status=open").get_json()[0])
+        draft = store.run("INSERT INTO drafts(signal_id, status) VALUES (?, 'approved')", (sid,))
+        self.assertEqual(client.post(f"/api/signals/{sid}/trash").status_code, 409)
+        store.run("UPDATE drafts SET status='rejected' WHERE id=?", (draft,))
+        for _ in range(2):
+            self.assertEqual(client.post(f"/api/signals/{sid}/trash").status_code, 200)
+        self.assertFalse(client.get("/api/signals?status=open").get_json())
+        self.assertFalse(client.get("/api/signals?status=all").get_json())
+        self.assertEqual(client.get("/api/signals?status=deleted").get_json()[0]["id"], sid)
+        self.assertEqual(client.post(f"/api/signals/{sid}/draft").status_code, 404)
+        self.assertEqual(client.post(f"/api/signals/{sid}/restore").status_code, 200)
+        self.assertEqual(client.get("/api/signals?status=open").get_json()[0]["status"], "drafted")
+
     def test_hiring_discovery_keeps_listings_but_prioritizes_partner_requests(self):
         from hiring_discovery import qualify
 

@@ -12,9 +12,11 @@ export default function Discovery({portal}){
     <div className="context-list">
       <div><span>Official tender sources</span><Badge tone={s.official_sources?.length?'green':'neutral'}>{s.official_sources?.join(' · ')||'Disabled'}</Badge></div>
       <div><span>Brave Search</span><Badge tone={s.search?'green':'amber'}>{s.search?'Configured':'Not configured'}</Badge></div>
+      <div><span>LinkedIn, Naukri, Indeed and foundit</span><strong>Public results via Brave Search</strong></div>
       <div><span>Google Alerts RSS</span><Badge tone={rss?.enabled?(rss.configured?'green':'amber'):'neutral'}>{rss?.enabled?(rss.configured+'/'+rss.total+' feeds configured'):'Disabled'}</Badge></div>
       <div><span>Automatic website matching</span><Badge tone={s.domain_auto?'green':'neutral'}>{s.domain_auto?'Enabled':'Disabled'}</Badge></div>
     </div>
+    <p className="muted">Job-board discovery uses the portal’s staging Brave Search integration. It uses public results without signing into publisher accounts.</p>
     {rss&&(!rss.enabled||rss.configured<rss.total)&&<p className="muted">In Render, enable <code>GOOGLE_ALERTS_ENABLED</code> and add the private Google Alerts RSS URLs for the topics you want to scan.</p>}
     {s.domain_auto&&<p className="muted">Each run also checks eligible open leads with missing websites, including leads saved before the run.</p>}
     {s.search&&rss?.enabled&&rss.configured>0&&<p className="muted">When Google publishes no entries, Brave Search checks up to three empty alert topics per run.</p>}
