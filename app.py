@@ -159,8 +159,10 @@ def status():
         cooldown_days=mailer.cooldown_days(),
         role=role(), user=actor(), live_blocker=security.live_blocker(),
         integration_checks=diagnostics.status(),
-        scan=pipeline.scan_state, rss=rss_discovery.status(),
+        scan=pipeline.discovery_status(), rss=rss_discovery.status(),
         linkedin_provider=pipeline.linkedin_provider.status(),
+        scan_every_hours=max(0, config.num("SCAN_EVERY_HOURS", 0)),
+        staging=security.render_staging(),
         domain_auto=bool(pipeline.domain_lookup_budget()),
         official_sources=list(pipeline.official_tenders.SOURCE_LABELS) if pipeline.official_tenders.enabled() else [],
     )
@@ -189,7 +191,12 @@ def list_signals():
         sql += " AND tier=?"
         args.append(tier)
     sql += " ORDER BY score DESC, id DESC LIMIT 300"
-    out = [pipeline.signal_view(r) for r in store.rows(sql, args)]
+    rows = store.rows(sql, args)
+    # Preserve the protected QA draft/history, without counting it as a business lead.
+    if st == "open":
+        rows = [r for r in rows if not pipeline.qualification.TEST_ONLY.search(
+            " ".join((r["requirement"] or "", r["raw_text"] or "")))]
+    out = [pipeline.signal_view(r) for r in rows]
     if st == "open":
         out = [lead for lead in out if not lead["notice_closed"] and not pipeline.excluded_lead(lead)]
     if q:

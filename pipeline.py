@@ -200,7 +200,7 @@ def _save_official_notice(source, item):
     if analysis["signal_type"] not in ("project_work", "vendor_empanelment"):
         analysis["signal_type"] = "project_work"
     analysis.update(company=item["company"], domain=item["domain"], requirement=item["requirement"],
-                    deadline=item["deadline"], contact_name=contact.get("name", ""),
+                    deadline=item["deadline"], location=item.get("location") or analysis.get("location",""), contact_name=contact.get("name", ""),
                     contact_title=contact.get("title", ""), contact_email=contact.get("email", ""),
                     confidence=0.9)
     metadata = json.loads(_notice_metadata(notice, {
@@ -494,7 +494,7 @@ def scan(max_new=60, _reserved=False):
                     break
                 counts = {"saved": 0, "updated": 0, "unchanged": 0}
                 try:
-                    for item in islice(official_tenders.read_source(label, official_reader, now), 8):
+                    for item in islice(official_tenders.read_source(label, official_reader, now), 30):
                         counts[_save_official_notice(label, item)] += 1
                         if done + counts["saved"] >= min(max_new, 12):
                             break
@@ -528,6 +528,12 @@ def scan(max_new=60, _reserved=False):
                 if store.signal_exists(res["url"], "", key):
                     continue
                 text = res["title"] + "\n" + res["snippet"]
+                if sources.is_linkedin_post(res["url"]):
+                    for extra in res.get("extra_snippets", [])[:3]:
+                        if isinstance(extra, str) and extra.strip() and extra not in text:
+                            # Do not append separate replies or unrelated poster/comment contact data.
+                            if not re.search(r"\b(?:comments?|replies)\s*[:\n]|\bview all \d+ comments\b", extra, re.I):
+                                text += "\n" + extra[:1000]
                 notice = None
                 if reader and notice_budget and not sources.is_linkedin(res["url"]):
                     notice_budget -= 1
@@ -552,7 +558,7 @@ def scan(max_new=60, _reserved=False):
 
         def search(query, label, freshness, *, count=20, fetch_pages=False, ceiling=None):
             try:
-                results = sources.web_search(query, freshness, count=count)
+                results = sources.web_search(query, freshness, count=count, **({"extra_snippets": True} if "LinkedIn" in label else {}))
             except Exception:
                 scan_state["errors"] += 1
                 _log(label + ": search failed; check provider quota")
@@ -624,7 +630,31 @@ def scan(max_new=60, _reserved=False):
         _log("Scan interrupted; see configuration and try again.")
     finally:
         scan_state.update(running=False, finished=store.now(), outcome=outcome)
-        _scan_lock.release()
+        try:
+            # Keep the completed result available after a sleeping instance restarts.
+            store.kv_set("discovery_last_completed", json.dumps(scan_state))
+        finally:
+            _scan_lock.release()
+
+
+def discovery_status():
+    if scan_state.get("running") or scan_state.get("finished"):
+        return dict(scan_state)
+    try:
+        saved = json.loads(store.kv_get("discovery_last_completed", "{}"))
+        if isinstance(saved, dict) and saved.get("finished") and not saved.get("running"):
+            return saved
+    except (ValueError, TypeError):
+        pass
+    return dict(scan_state)
+
+
+def scheduler_due(hours, last=None, now=None):
+    if hours <= 0:
+        return False
+    state = last if last is not None else discovery_status()
+    ended = official_tenders.parse_instant(state.get("finished"))
+    return not ended or ((now or datetime.now(timezone.utc))-ended).total_seconds() >= hours * 3600
 
 
 def _begin_scan():
@@ -661,8 +691,11 @@ def start_scheduler():
 
     def loop():
         while True:
-            time.sleep(hours * 3600)
-            scan()
+            if scheduler_due(hours):
+                scan()
+            # The DB-backed completion time survives restarts. A manual scan
+            # also resets the interval, and the normal scan lock prevents overlaps.
+            time.sleep(min(60, hours * 3600))
     threading.Thread(target=loop, daemon=True).start()
 
 

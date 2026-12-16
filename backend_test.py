@@ -608,7 +608,7 @@ class HybridDiscoveryChecks(unittest.TestCase):
             self.assertEqual(store.one('SELECT source FROM signals')['source'], 'Brave fallback / ' + feeds[0][0])
             pipeline.scan()
             expected = [feeds[i][0] for i in [0, 1, 2, 3, 4, 0]]
-            self.assertEqual([call.args[0] for call in search.call_args_list if not call.kwargs.get("extra_snippets")],
+            self.assertEqual([call.args[0] for call in search.call_args_list],
                              [rss.FALLBACK_QUERIES[label] for label in expected])
             self.assertEqual(pipeline.scan_state['new'], 0)
 
@@ -787,6 +787,84 @@ class HybridDiscoveryChecks(unittest.TestCase):
         self.assertTrue(lead["notice_deadline_verified"])
         self.assertEqual(lead["notice_contact"], {"name": "Priya Patel", "email": "tenders@transport.gov.uk",
                                                  "phone": "+44 20 7946 0920"})
+
+    def test_world_bank_automatic_discovery_requires_published_firm_notice_and_future_deadline(self):
+        import json
+        import official_tenders
+        now = datetime.now(timezone.utc)
+        from datetime import timedelta
+        future = (now+timedelta(days=12)).date().isoformat()
+        active = {
+            "id":"OP00492001","notice_status":"Published", "notice_type":"Request for Expression of Interest",
+            "notice_lang_name":"English","bid_description":"Development of a digital platform for a public service",
+            "project_ctry_name":"India","contact_organization":"Example Public Procurement Unit",
+            "contact_email":"procurement@example.test","contact_name":"Procurement Office",
+            "contact_phone_no":"+91 80000 00000","procurement_method_code":"QCBS",
+            "procurement_method_name":"Quality And Cost-Based Selection",
+            "submission_date":future+"T00:00:00Z",
+            "notice_text":"<p>Qualified consulting firms are invited to submit proposals for the development of a digital platform.</p>",
+        }
+        invalid = [
+            {**active,"id":"OP00492002","notice_status":"Cancelled"},
+            {**active,"id":"OP00492003","submission_date":now.date().isoformat()},
+            {**active,"id":"OP00492004","procurement_method_code":"INDV"},
+            {**active,"id":"OP00492005","notice_type":"Contract Award"},
+            {**active,"id":"OP00492006","bid_description":"Supply of office furniture"},
+            {**active,"id":"OP00492007","notice_text":"The individual consultant is required for this assignment.",
+             "procurement_method_name":"Individual Consultant Selection"},
+            {**active,"id":"OP00492008","contact_organization":""},
+            {**active,"id":"OP00492009","notice_text":"Applicants sought for the assignment."},
+        ]
+        body = json.dumps({"procnotices":[active,*invalid]}).encode()
+        with (patch.dict(os.environ, {"OFFICIAL_TENDER_DISCOVERY":"1","READ_PUBLIC_NOTICES":"0",
+                                      "BRAVE_API_KEY":"","GOOGLE_ALERTS_ENABLED":"0"}),
+              patch("official_tenders.SOURCE_LABELS",(official_tenders.WB_LABEL,)),
+              patch("notice_reader.NoticeReader.public_response",side_effect=lambda url,limit:(url,{},body)) as read,
+              patch("agent.llm_json") as model, patch("sources.web_search") as search):
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state["official_notices_saved"],1)
+            self.assertEqual(pipeline.scan_state["relevant"],1)
+            self.assertEqual(pipeline.scan_state["outcome"],"completed")
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state["official_notices_saved"],0)
+            self.assertEqual(pipeline.scan_state["relevant"],0)
+            self.assertTrue(all("search.worldbank.org/api/v2/procnotices?" in c.args[0] for c in read.call_args_list))
+            model.assert_not_called()
+            search.assert_not_called()
+        row, = store.rows("SELECT * FROM signals")
+        lead=pipeline.signal_view(row,include_evidence=True)
+        self.assertEqual(lead["company"],active["contact_organization"])
+        self.assertEqual(lead["location"],"India")
+        self.assertEqual(lead["deadline"],future)
+        self.assertEqual(lead["notice_contact"]["email"],active["contact_email"])
+        self.assertEqual(lead["discovered_via"],"Official tender source")
+        self.assertTrue(lead["notice_deadline_verified"])
+
+    def test_completed_scan_status_survives_restart_and_hourly_due_check(self):
+        from datetime import timedelta
+        with patch.dict(os.environ,{"BRAVE_API_KEY":"","GOOGLE_ALERTS_ENABLED":"0","OFFICIAL_TENDER_DISCOVERY":"0"}):
+            pipeline.scan()
+        saved=dict(pipeline.scan_state)
+        with patch.object(pipeline,"scan_state",{"running":False,"finished":""}):
+            status=pipeline.discovery_status()
+            self.assertEqual(status["finished"],saved["finished"])
+            end=datetime.fromisoformat(status["finished"])
+            self.assertFalse(pipeline.scheduler_due(1,last=status,now=end+timedelta(minutes=59)))
+            self.assertTrue(pipeline.scheduler_due(1,last=status,now=end+timedelta(hours=1)))
+            self.assertFalse(pipeline.scheduler_due(0,last=status,now=end+timedelta(hours=2)))
+
+    def test_uk_fetches_recent_and_rotating_backfill_windows(self):
+        import official_tenders
+        from urllib.parse import parse_qs, urlsplit
+        now=datetime(2026,12,16,tzinfo=timezone.utc)
+        with patch("official_tenders._read_json",return_value={"releases":[]}) as read:
+            self.assertEqual(list(official_tenders._uk_releases(None,now)),[])
+            self.assertEqual(list(official_tenders._uk_releases(None,now)),[])
+        params=[parse_qs(urlsplit(c.args[1]).query) for c in read.call_args_list]
+        self.assertEqual(params[0]["updatedFrom"],["2026-12-14T00:00:00"])
+        self.assertEqual(params[1]["updatedFrom"],["2026-12-12T00:00:00"])
+        self.assertEqual(params[2],params[0])
+        self.assertEqual(params[3]["updatedFrom"],["2026-12-10T00:00:00"])
 
     def test_hong_kong_open_tender_index_reconnects_split_publisher_records(self):
         import official_tenders
@@ -1092,6 +1170,16 @@ class LinkedInLeadQualityChecks(unittest.TestCase):
         self.assertEqual(row["status"], "ignored")
         self.assertEqual(row["tier"], "D")
         self.assertLessEqual(row["score"], 29)
+
+    def test_exclude_internal_qa_from_open_view_without_removing_protected_draft(self):
+        from app import app
+        sid=store.run("INSERT INTO signals(status,requirement,source) VALUES('drafted',?, 'paste')",
+                      ("Internal QA record for testing portal approval",))
+        did=store.run("INSERT INTO drafts(signal_id,status) VALUES(?, 'pending')",(sid,))
+        client=app.test_client()
+        self.assertFalse(client.get("/api/signals?status=open").get_json())
+        self.assertEqual(client.get("/api/signals?status=all").get_json()[0]["id"],sid)
+        self.assertEqual(store.one("SELECT status FROM drafts WHERE id=?",(did,))["status"],"pending")
 
     def test_job_boards_excluded_from_public_search_before_fetch_or_ai(self):
         results = [{"url": url, "title": "Staffing partner", "snippet": "Company: Example Buyer. Seeking IT staffing partners."}

@@ -82,7 +82,8 @@ access are distinct.
   The scan log includes new and qualified records separately.
 - `SCAN_EVERY_HOURS`: set to a positive value on an always-running deployment
   to schedule discovery automatically. Verify search quotas before enabling.
-  A sleeping free Render instance cannot guarantee continuous scheduling.
+  A sleeping free Render instance cannot guarantee continuous scheduling; staging remains manual-trigger only.
+- World Bank procurement notices are retrieved through its public search API (CC BY 4.0; source attributed and linked). The engine verifies the published status, future deadline, named implementing organization, suitable service scope and non-individual procurement method. UK Find a Tender checks recent notices and a rotating historical window. Confirm tender-specific bidder eligibility before applying.
 - Automatic qualification requires an actual external staffing/vendor or buyer
   procurement signal and a TechNext service match. Direct candidate hiring,
   explicit no-vendor posts, closed applications, supplier marketing, internal QA

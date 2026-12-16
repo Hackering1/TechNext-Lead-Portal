@@ -10,16 +10,21 @@ from zoneinfo import ZoneInfo
 import agent
 import config
 import domain_discovery
+import qualification
+import store
 
 DPO_FEED = "https://www.digitalpolicy.gov.hk/open_data/tender/en/index.data.json"
 DPO_PATH = "/en/our_work/digital_infrastructure/business_window/tender_eoi_rfp/"
 DPO_LIST = "https://www.digitalpolicy.gov.hk" + DPO_PATH
 RAJASTHAN_LIST = "https://doitc.rajasthan.gov.in/"
 UK_FEED = "https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages"
+WB_FEED = "https://search.worldbank.org/api/v2/procnotices"
+WB_NOTICE = "https://projects.worldbank.org/en/projects-operations/procurement-detail/"
 DPO_LABEL = "Hong Kong Digital Policy Office"
 RAJASTHAN_LABEL = "Rajasthan DOIT&C"
 UK_LABEL = "UK Find a Tender"
-SOURCE_LABELS = (RAJASTHAN_LABEL, DPO_LABEL, UK_LABEL)
+WB_LABEL = "World Bank procurement"
+SOURCE_LABELS = (RAJASTHAN_LABEL, WB_LABEL, UK_LABEL, DPO_LABEL)
 PROJECT_TERMS = re.compile(
     r"\b(?:data (?:engineering|analytics|warehouse|platform|migration|management)"
     r"|business intelligence|power bi|analytics platform|public cloud|cloud (?:services|migration|hosting|platform)"
@@ -29,7 +34,10 @@ PROJECT_TERMS = re.compile(
     r"|staff augmentation|staffing services|manpower outsourcing|workforce outsourcing"
     r"|business process outsourcing|bpo services|(?:contact|call) cent(?:er|re)|back[- ]office (?:services|support)"
     r"|recruitment process outsourcing|web development|UI/UX"
-    r"|(?:development|implementation) of .{0,100}(?:portal|software platform))\b", re.I,
+    r"|(?:development|implementation) of .{0,100}(?:portal|software platform)"
+    r"|software implementation|software engineering|ERP implementation|enterprise resource planning"
+    r"|(?:design|development|implementation|modernization|modernisation|upgrade|maintenance|integration) of .{0,90}(?:information system|digital platform|data system|management system|database|software|web portal)"
+    r"|(?:information system|digital platform|management information system|database|software application) (?:development|implementation|maintenance|integration|modernization|modernisation))\b", re.I,
 )
 RAJASTHAN_CLOSING = re.compile(r"(\d{2}/\d{2}/\d{4})\s+(\d{2}:\d{2})\s*$")
 RAJASTHAN_BID_START = re.compile(
@@ -199,29 +207,148 @@ def _uk_notice(release, now):
     }
 
 
-def _uk_releases(reader, now):
-    since = (now - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%S")
-    url = UK_FEED + "?" + urlencode({"updatedFrom": since, "stages": "tender", "limit": 70})
+_WB_TYPES = frozenset({
+    "invitation for bids", "request for bids", "request for expressions of interest",
+    "request for expression of interest", "invitation for prequalification",
+    "request for proposals", "request for quotations", "invitation for quotations",
+})
+_WB_ID = re.compile(r"OP\d{6,12}", re.I)
+_WB_INDIVIDUAL = re.compile(r"\b(?:individual consultant(?:s| selection)?|individual expert|individual specialist)\b", re.I)
+_WB_QUERIES = (
+    '"software development" OR "information system" OR "digital platform" OR "ERP implementation"',
+    '"data analytics" OR "data management" OR "business intelligence" OR "software implementation"',
+    '"staff augmentation" OR "IT staffing" OR "staffing services" OR "recruitment process outsourcing" OR "IT services"',
+)
+
+
+def _plain_html(value):
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(str(value or "")[:180000], "html.parser")
+    for tag in soup.select("script,style,noscript"):
+        tag.decompose()
+    return soup.get_text("\n", strip=True)[:8000]
+
+
+def _wb_notice(record, now):
+    if not isinstance(record, dict):
+        return None
+    notice_id = str(record.get("id") or "")
+    title = str(record.get("bid_description") or "").strip()
+    company = str(record.get("contact_organization") or "").strip()
+    country = str(record.get("project_ctry_name") or record.get("contact_ctry_name") or "").strip()
+    method = str(record.get("procurement_method_name") or "")
+    code = str(record.get("procurement_method_code") or "").upper()
+    group = str(record.get("procurement_group") or record.get("procurement_group_code") or "").upper()
+    deadline_value = str(record.get("submission_deadline_date") or record.get("submission_date") or "")
+    end = parse_instant(deadline_value)
+    if not end:
+        try:
+            end = datetime.strptime(deadline_value, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    # This API may publish a date without a trustworthy local time zone; treat
+    # the entire closing day conservatively rather than claim that bidding is open.
+    if (not _WB_ID.fullmatch(notice_id) or not title or not company
+            or str(record.get("notice_status") or "").casefold() != "published"
+            or str(record.get("notice_type") or "").casefold() not in _WB_TYPES
+            or str(record.get("notice_lang_name") or "").casefold() != "english"
+            or end.date() <= now.date() or code in {"INDV", "IC", "ICS", "DS", "SSS"}
+            or group in {"CW", "WORKS"} or _WB_INDIVIDUAL.search(method + " " + title)):
+        return None
+    original = _plain_html(record.get("notice_text"))
+    if (not original or not PROJECT_TERMS.search(title)
+            or qualification.hard_rejection(title, scope_text=title)
+            or agent.CLOSED_NOTICE_RE.search(original)):
+        return None
+    # Expression-of-interest notices also recruit individuals; require affirmative
+    # supplier/firm language rather than assume that every consulting request is B2B.
+    if ("expression" in str(record.get("notice_type")).casefold()
+            and not re.search(r"\b(?:consulting firms?|consultancy firms?|eligible firms?|qualified firms?|companies|service providers?|firms? (?:are |to |with |must ))\b", original, re.I)):
+        return None
+    contact = _party_contact({"contactPoint": {
+        "name": record.get("contact_name"), "email": record.get("contact_email"),
+        "telephone": record.get("contact_phone_no"),
+    }})
+    url = WB_NOTICE + notice_id.upper()
+    website = str(record.get("contact_website") or record.get("contact_website_url") or "")
+    return {
+        "company": company, "domain": domain_discovery._host(website), "title": title,
+        "requirement": title[:300], "location": country,
+        "url": url, "notice": {"format": "feed", "url": url, "text": original},
+        "deadline": end.date().isoformat(), "contact": contact,
+        "identity": "worldbank:" + notice_id.upper(),
+    }
+
+
+def _wb_releases(reader, now):
+    """Official open-data API, bounded rotating keyword searches.
+
+    Use the documented public data feed, never a logged-in or scraped social feed.
+    Verify every returned record independently of the search filters.
+    """
+    offset = int(store.kv_get("wb_query_cursor", "0")) % len(_WB_QUERIES)
     seen = set()
-    for _ in range(2):
-        payload = _read_json(reader, url, 3_000_000)
-        for release in payload.get("releases", []):
-            identity = release.get("ocid")
-            if not identity or identity in seen:
-                continue
-            seen.add(identity)
-            if notice := _uk_notice(release, now):
-                yield notice
-        candidate = (payload.get("links") or {}).get("next") or ""
-        candidate = urljoin(UK_FEED, candidate) if candidate else ""
-        if not candidate or candidate == url or not _official_link(
-                candidate, "www.find-tender.service.gov.uk", "/api/1.0/ocdsReleasePackages"):
-            return
-        url = candidate
+    for delta in range(len(_WB_QUERIES)):
+        index = (offset + delta) % len(_WB_QUERIES)
+        # Cursor advances even if the caller reaches its per-source intake cap.
+        store.kv_set("wb_query_cursor", str(index + 1))
+        for page in range(2):
+            url = WB_FEED + "?" + urlencode({
+                "format": "json", "rows": 40, "os": page * 40,
+                "srt": "noticedate desc,id asc", "qterm": _WB_QUERIES[index],
+                "deadline_strdate": (now + timedelta(days=1)).date().isoformat(),
+            })
+            final, headers, body = reader.public_response(url, 5_000_000)
+            if not _official_link(final, "search.worldbank.org", "/api/v2/procnotices"):
+                raise ValueError("Unexpected World Bank API origin")
+            payload = json.loads(body)
+            records = payload.get("procnotices") if isinstance(payload, dict) else None
+            # The API may return an array or a notice-id-keyed map.
+            if isinstance(records, dict):
+                records = list(records.values())
+            if not isinstance(records, list) or len(records) > 40:
+                raise ValueError("Invalid World Bank procurement response")
+            for record in records:
+                lead = _wb_notice(record, now)
+                if lead and lead["identity"] not in seen:
+                    seen.add(lead["identity"])
+                    yield lead
+            if len(records) < 40:
+                break
+
+
+def _uk_releases(reader, now):
+    seen = set()
+    backfill = int(store.kv_get("uk_backfill_cursor", "0")) % 14
+    # Recent 48 hours on each run; then one rotating two-day historical window.
+    windows = [(now-timedelta(days=2), now),
+               (now-timedelta(days=4+backfill*2), now-timedelta(days=2+backfill*2))]
+    store.kv_set("uk_backfill_cursor", str(backfill+1))
+    for start, end in windows:
+        url = UK_FEED + "?" + urlencode({
+            "updatedFrom": start.strftime("%Y-%m-%dT%H:%M:%S"),
+            "updatedTo": end.strftime("%Y-%m-%dT%H:%M:%S"), "stages": "tender", "limit": 70})
+        for _ in range(2):
+            payload = _read_json(reader, url, 3_000_000)
+            for release in payload.get("releases", []):
+                identity = release.get("ocid")
+                if not identity or identity in seen:
+                    continue
+                if notice := _uk_notice(release, now):
+                    seen.add(identity)
+                    yield notice
+            candidate = (payload.get("links") or {}).get("next") or ""
+            candidate = urljoin(UK_FEED, candidate) if candidate else ""
+            if not candidate or candidate == url or not _official_link(
+                    candidate, "www.find-tender.service.gov.uk", "/api/1.0/ocdsReleasePackages"):
+                break
+            url = candidate
 
 
 def read_source(label, reader, now):
-    if label == UK_LABEL:
+    if label == WB_LABEL:
+        yield from _wb_releases(reader, now)
+    elif label == UK_LABEL:
         yield from _uk_releases(reader, now)
     elif label == DPO_LABEL:
         for title, url in islice(_hk_links(reader), 6):
