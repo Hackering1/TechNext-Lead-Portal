@@ -136,11 +136,11 @@ def _review_existing_notices(reader):
     after = int(store.kv_get("discovery_notice_cursor", "0"))
     candidates = store.rows("""
         SELECT id, url, raw_text, requirement, roles, skills, deadline, notice FROM signals AS s
-        WHERE s.status='new' AND COALESCE(s.notice, '') NOT LIKE '%"quality_version": 2%'
+        WHERE s.status='new' AND COALESCE(s.notice, '') NOT LIKE ?
           AND s.source <> 'paste' AND s.url <> ''
           AND NOT EXISTS (SELECT 1 FROM drafts WHERE signal_id=s.id)
         ORDER BY CASE WHEN s.id > ? THEN 0 ELSE 1 END, s.id LIMIT 6
-    """, (after,))
+    """, ('%"quality_version": 2%', after))
     for row in candidates:
         sid = row["id"]
         store.kv_set("discovery_notice_cursor", str(sid))
