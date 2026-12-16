@@ -17,21 +17,6 @@
     "freshness": "pm"
   },
   {
-    "label": "LinkedIn staffing requirements",
-    "q": "site:linkedin.com/posts (\"urgent requirement\" OR \"hiring\" OR \"looking for\") (\"data engineer\" OR \"BI developer\" OR \"data analyst\" OR \"Power BI\" OR \"Qlik\") (\"C2C\" OR \"contract\" OR \"vendor\" OR \"staffing\")",
-    "freshness": "pw"
-  },
-  {
-    "label": "LinkedIn vendor empanelment",
-    "q": "site:linkedin.com/posts (\"vendor empanelment\" OR \"empanelment\" OR \"vendor onboarding\") (IT OR staffing OR data)",
-    "freshness": "pm"
-  },
-  {
-    "label": "LinkedIn staffing partnerships",
-    "q": "site:linkedin.com/posts (\"staffing partner\" OR \"preferred vendor\" OR \"vendor partners\") (data OR analytics OR cloud)",
-    "freshness": "pm"
-  },
-  {
     "label": "Empanelment notices",
     "q": "(\"empanelment of\" OR \"request for empanelment\") (\"IT resources\" OR \"manpower\" OR \"data analytics\" OR \"IT services\")",
     "freshness": "pm"
