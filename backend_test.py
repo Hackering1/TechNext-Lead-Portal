@@ -188,6 +188,33 @@ class Checks(unittest.TestCase):
             self.assertEqual(mailer.send_next(internal, expected_dry_run=False, actor='reviewer'), 'sent')
             transport.assert_called_once_with('pilot@company.test', 'Test', body)
 
+    def test_render_external_pilot_requires_exact_draft_recipient_and_fresh_live_approval(self):
+        selected = self.draft('Buyer', 'buyer.test', 'procurement@buyer.test')
+        other = self.draft('Other Buyer', 'other.test', 'procurement@buyer.test')
+        body = 'QA Operator, 100 Example Road. Reply unsubscribe to opt out.'
+        for draft_id in (selected, other):
+            store.run('UPDATE drafts SET body=? WHERE id=?', (body, draft_id))
+        self.assertEqual(mailer.approve(selected, 'reviewer')[1], 200)
+        env = {
+            'RENDER': '1', 'RENDER_STAGING': '1', 'RENDER_INTERNAL_MAIL_PILOT': '1',
+            'DRY_RUN': '0', 'EXTERNAL_OUTREACH_ENABLED': '0',
+            'LIVE_TEST_RECIPIENTS': 'pilot@company.test',
+            'RENDER_PILOT_EXTERNAL_DRAFT': f'{selected}:procurement@buyer.test',
+            'COMPANY_ADDRESS': '100 Example Road', 'SENDER_NAME': 'QA Operator',
+        }
+        with (patch.dict(os.environ, env), patch('security.live_blocker', return_value=''),
+              patch('mailer.in_window', return_value=True), patch('mailer._graph_send') as transport):
+            self.assertIn('no longer approved', mailer.send_next(selected, expected_dry_run=False))
+            self.assertEqual(mailer.approve(other, 'reviewer')[1], 400)
+            store.run("UPDATE drafts SET to_email='other@buyer.test' WHERE id=?", (selected,))
+            self.assertEqual(mailer.approve(selected, 'reviewer')[1], 409)
+            transport.assert_not_called()
+            store.run("UPDATE drafts SET to_email='procurement@buyer.test' WHERE id=?", (selected,))
+            self.assertEqual(mailer.approve(selected, 'reviewer')[1], 200)
+            self.assertEqual(mailer.send_next(selected, expected_dry_run=False, actor='reviewer'), 'sent')
+            transport.assert_called_once_with('procurement@buyer.test', 'Test', body)
+            self.assertEqual(mailer.approve(selected, 'reviewer')[1], 409)
+
     def test_render_requires_named_accounts(self):
         with patch.dict(os.environ,{'RENDER':'1','RENDER_STAGING':'1','PRODUCTION':'1','DATABASE_ENGINE':'postgresql','DATABASE_URL':'postgresql://example.invalid/db','DRY_RUN':'1','AUTO_SEND':'0','LIVE_SEND_ENABLED':'0','EXTERNAL_OUTREACH_ENABLED':'0','REPLY_SYNC_ENABLED':'0','SCAN_EVERY_HOURS':'0','FETCH_PAGES':'0','HTTPS_ONLY':'1','SECRET_KEY':'x'*64}), patch('security.accounts',return_value={}):
             with self.assertRaisesRegex(RuntimeError,'named accounts'):
