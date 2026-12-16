@@ -10,6 +10,7 @@ from itertools import islice
 import agent
 import config
 import domain_discovery
+import hiring_discovery
 import notice_reader
 import official_tenders
 import rss_discovery
@@ -75,7 +76,7 @@ def _notice_metadata(notice, analysis):
     })
 
 
-def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, automatic=False):
+def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, automatic=False, analysis=None):
     """Stores one signal. Returns its id, or None if it was already seen."""
     text = (text or "").strip()
     if len(text) < 15:
@@ -83,8 +84,8 @@ def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, 
     key = store.make_key(url, text)
     if store.signal_exists(url, text, key):
         return None
-    a = agent.analyze(notice["text"] if notice else text, notice["url"] if notice else url,
-                      require_buyer=automatic, original_notice=bool(notice))
+    a = analysis or agent.analyze(notice["text"] if notice else text, notice["url"] if notice else url,
+                                  require_buyer=automatic, original_notice=bool(notice))
     sig = dict(a)
     total, tier, bd = agent.score(sig)
     status = "new" if (a["relevant"] or keep_irrelevant) and not a["closed_notice"] else "ignored"
@@ -95,7 +96,7 @@ def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, 
         (key, source, url, text[:8000], store.now(), status, a["signal_type"], a["company"], a["domain"],
          a["requirement"], json.dumps(a["roles"]), json.dumps(a["skills"]), a["location"], a["contact_name"],
          a["contact_title"], a["contact_email"], a["deadline"], a["urgency"], a["confidence"], total, tier,
-         json.dumps(bd), a["analysis_mode"], _notice_metadata(notice, a) if notice else None))
+         json.dumps(bd), a["analysis_mode"], _notice_metadata(notice, a) if notice or analysis else None))
     if sid and automatic and a["supplier_page"]:
         scan_state["vendor_pages_filtered"] = scan_state.get("vendor_pages_filtered", 0) + 1
     elif sid and automatic and a["closed_notice"]:
@@ -407,6 +408,31 @@ def scan(max_new=60, _reserved=False):
                 _log(label + ": search failed; check provider quota")
                 return
             collect(results, label, max_new if ceiling is None else ceiling, fetch_pages)
+
+        if have_brave:
+            for label, query in hiring_discovery.QUERIES:
+                if done >= max_new:
+                    break
+                try:
+                    results = sources.web_search(query, "pm", count=8, extra_snippets=True)
+                except Exception:
+                    scan_state["errors"] += 1
+                    _log(f"{label}: search failed; check provider quota")
+                    continue
+                successful_sources += 1
+                candidates = [candidate for result in results if (candidate := hiring_discovery.qualify(result))]
+                candidates.sort(key=lambda item: item[3]["signal_type"] != "staffing_partnership")
+                fresh = partners = 0
+                for board, url, text, analysis in candidates:
+                    if done >= max_new or fresh >= 4:
+                        break
+                    if ingest(text, url, board, automatic=True, analysis=analysis):
+                        fresh += 1
+                        partners += analysis["signal_type"] == "staffing_partnership"
+                        done += 1
+                scan_state["new"] += fresh
+                scan_state["relevant"] += fresh
+                _log(f"{label}: {len(results)} search results, {fresh} new leads, {partners} partner requests")
 
         # Reserve part of the global budget for Brave when both sources are enabled.
         rss_limit = max(1, max_new // 2) if have_brave else max_new

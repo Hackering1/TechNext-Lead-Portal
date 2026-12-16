@@ -375,6 +375,48 @@ class DomainDiscoveryChecks(unittest.TestCase):
 
 
 class HybridDiscoveryChecks(unittest.TestCase):
+    def test_hiring_discovery_keeps_listings_but_prioritizes_partner_requests(self):
+        from hiring_discovery import qualify
+
+        partner = qualify({
+            "title": "Looking for staffing partners | Arun Sharma",
+            "snippet": "Company: Example Telecom\nLooking for staffing partners for our fibre teams. "
+                       "Contact: Arun Sharma\nEmail: vendors@example.com\nPhone: +91 98765 43210\n"
+                       "Comments: Email: sales@supplier.example",
+            "url": "https://www.linkedin.com/posts/example_fibre-activity-1234?utm_source=share",
+        })
+        board, url, excerpt, analysis = partner
+        self.assertEqual((board, url), ("LinkedIn", "https://www.linkedin.com/posts/example_fibre-activity-1234"))
+        self.assertEqual(analysis["signal_type"], "staffing_partnership")
+        self.assertIn("fibre teams", analysis["requirement"])
+        self.assertEqual(analysis["notice_contact"], {
+            "name": "Arun Sharma", "email": "vendors@example.com", "phone": "+91 98765 43210",
+        })
+        lead = pipeline.signal_view(store.one("SELECT * FROM signals WHERE id=?", (
+            pipeline.ingest(excerpt, url, board, automatic=True, analysis=analysis),
+        )))
+        self.assertEqual(lead["notice_url"], url)
+        self.assertEqual(lead["notice_format"], "excerpt")
+        self.assertEqual(lead["notice_contact"], analysis["notice_contact"])
+        for source, url in (
+            ("Naukri", "https://www.naukri.com/job-listings-warehouse-supervisor-example-1234"),
+            ("Indeed", "https://in.indeed.com/viewjob?jk=abcdef1234567890&from=search"),
+            ("foundit", "https://www.foundit.in/job/warehouse-supervisor-example-1234"),
+            ("LinkedIn", "https://www.linkedin.com/jobs/view/1234"),
+        ):
+            with self.subTest(source=source):
+                job = {"title": "Warehouse Supervisor", "url": url,
+                       "snippet": "Company: Example Logistics\nManage warehouse operations."}
+                board, original, _, analysis = qualify(job)
+                self.assertEqual(board, source)
+                self.assertEqual(analysis["company"], "Example Logistics")
+                self.assertEqual(analysis["signal_type"], "staffing_requirement")
+                self.assertEqual(analysis["notice_contact"], {})
+                self.assertNotIn("from=search", original)
+                self.assertIsNone(qualify({**job, "snippet": job["snippet"] + " This job has expired."}))
+        self.assertIsNone(qualify({"title": "IT staffing", "url": "https://www.linkedin.com/company/supplier",
+                                   "snippet": "Our staffing services. Schedule a free consultation."}))
+
     def setUp(self):
         store.init()
         with store.transaction() as c:
@@ -515,7 +557,7 @@ class HybridDiscoveryChecks(unittest.TestCase):
             self.assertEqual(store.one('SELECT source FROM signals')['source'], 'Brave fallback / ' + feeds[0][0])
             pipeline.scan()
             expected = [feeds[i][0] for i in [0, 1, 2, 3, 4, 0]]
-            self.assertEqual([call.args[0] for call in search.call_args_list],
+            self.assertEqual([call.args[0] for call in search.call_args_list if not call.kwargs.get("extra_snippets")],
                              [rss.FALLBACK_QUERIES[label] for label in expected])
             self.assertEqual(pipeline.scan_state['new'], 0)
 

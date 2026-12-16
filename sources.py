@@ -4,6 +4,7 @@ LinkedIn pages are never fetched. LinkedIn posts reach the portal as search-resu
 snippets (from the search API) or as text you paste in.
 """
 import re
+from html import unescape
 import ipaddress
 import socket
 import time
@@ -36,24 +37,28 @@ def public_url(url):
 
 
 # ------------------------------------------------------------------ search
-def web_search(query, freshness="pw", count=20):
+def web_search(query, freshness="pw", count=20, *, extra_snippets=False):
     """Brave Search API. Returns [{title, url, snippet}]."""
     key = config.get("BRAVE_API_KEY")
     if not key:
         raise RuntimeError("BRAVE_API_KEY is not set")
     r = requests.get(
         "https://api.search.brave.com/res/v1/web/search",
-        params={"q": query, "count": count, **({"freshness": freshness} if freshness else {})},
+        params={"q": query, "count": count, **({"freshness": freshness} if freshness else {}),
+                **({"extra_snippets": "true"} if extra_snippets else {})},
         headers={"X-Subscription-Token": key, "Accept": "application/json"},
         timeout=25,
     )
     r.raise_for_status()
     out = []
     for x in r.json().get("web", {}).get("results", []):
+        clean = lambda value: unescape(re.sub(r"<[^>]+>", "", value))
         out.append({
-            "title": re.sub(r"<[^>]+>", "", x.get("title", "")),
+            "title": clean(x.get("title", "")),
             "url": x.get("url", ""),
-            "snippet": re.sub(r"<[^>]+>", "", x.get("description", "")),
+            "snippet": clean(x.get("description", "")),
+            **({"extra_snippets": [clean(value) for value in x.get("extra_snippets") or [] if isinstance(value, str)]}
+               if extra_snippets else {}),
         })
     return out
 
