@@ -712,6 +712,48 @@ class HybridDiscoveryChecks(unittest.TestCase):
             self.assertIsNotNone(official_tenders.PROJECT_TERMS.search(title), title)
         self.assertIsNone(official_tenders.PROJECT_TERMS.search("Supply of office furniture"))
 
+    def test_hong_kong_uses_official_html_when_the_json_index_is_unavailable(self):
+        import notice_reader
+        import official_tenders
+
+        index = official_tenders.DPO_LIST
+        title = "Tender for public cloud services"
+        html = (f'<table><tr><td><a href="tender_cloud.html">{title}</a></td></tr></table>'
+                f'<a href="https://supplier.example/tender_cloud.html">{title}</a>').encode()
+        reader = notice_reader.NoticeReader()
+        with patch.object(reader, "public_response", side_effect=[
+            ValueError("Unavailable"), (index, {"content-type": "text/html"}, html),
+        ]):
+            self.assertEqual(list(official_tenders._hk_links(reader)), [(title, index + "tender_cloud.html")])
+
+    def test_rajasthan_reads_the_procurement_table_inside_the_web_form(self):
+        from datetime import datetime, timezone
+        import notice_reader
+        import official_tenders
+
+        index = official_tenders.RAJASTHAN_LIST
+        url = index + "TenderDetails.aspx?id=1234"
+        listing = ('<a href="TenderDetails.aspx?id=1234">RFP for Implementation of Rajasthan Unified Urban '
+                   'Portal<span>22/12/2026 15:00</span></a>').encode()
+        html = b"""<form><input type="hidden" name="__VIEWSTATE">
+          <main><table><tr><td>Tender Number</td><td>F.415/RISL/1234</td><td></td><td></td></tr>
+          <tr><td>Last Date Of Submission</td><td>22/12/2026 15:00</td><td>Opening Of Tender</td><td>22/12/2026 16:00</td></tr>
+          <tr><td colspan="4">For Further Information Contact</td></tr>
+          <tr><td>Name:</td><td>Priya Patel, System Analyst</td><td></td><td></td></tr>
+          <tr><td>Email:</td><td>bids@rajasthan.gov.in</td><td></td><td></td></tr>
+          <tr><td>Contact No:</td><td>+91 141 123 4567</td><td></td><td></td></tr></table>
+          <footer>Email: website@rajasthan.gov.in</footer></main></form>"""
+        reader = notice_reader.NoticeReader()
+        headers = {"content-type": "text/html"}
+        with patch.object(reader, "public_response", side_effect=[(index, headers, listing), (url, headers, html)]):
+            lead, = official_tenders.read_source(
+                official_tenders.RAJASTHAN_LABEL, reader, datetime(2026, 12, 16, tzinfo=timezone.utc))
+        self.assertEqual(lead["domain"], "risl.rajasthan.gov.in")
+        self.assertEqual(lead["deadline"], "2026-12-22")
+        self.assertEqual(lead["contact"], {
+            "name": "Priya Patel", "email": "bids@rajasthan.gov.in", "phone": "+91 141 123 4567",
+        })
+
     def test_pasted_tender_id_cannot_be_replaced_by_a_generic_search_page(self):
         url = "https://buyer.example.org/tender-search"
         summary = ("Company: Buyer Analytics\nTender ID: 751605\nRequest for proposals: cloud data engineering.\n"
