@@ -619,6 +619,12 @@ class HybridDiscoveryChecks(unittest.TestCase):
         self.assertTrue(vendor["supplier_page"])
         self.assertFalse(vendor["relevant"])
 
+    def test_shipped_discovery_queries_load_with_a_buyer_notice_search(self):
+        queries = pipeline.config.queries()
+        search = next(query for query in queries if query.get("priority") == "official")
+        self.assertIn('"closing date"', search["q"])
+        self.assertIn("site:digitalpolicy.gov.hk", search["q"])
+
     def test_original_notice_import_exposes_contact_and_hides_expired_leads(self):
         from app import app
         client = app.test_client()

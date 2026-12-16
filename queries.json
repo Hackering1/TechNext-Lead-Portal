@@ -2,7 +2,7 @@
   {
     "label": "Official buyer RFPs and tenders",
     "priority": "official",
-    "q": "(site:gem.gov.in OR site:eprocure.gov.in OR site:etenders.gov.in OR site:digitalpolicy.gov.hk OR site:canadabuys.canada.ca OR site:find-tender.service.gov.uk) ("invitation to tender" OR "request for proposals" OR "tender") ("cloud services" OR "data warehouse" OR "data engineering" OR "Power BI" OR "data analytics") ("closing date" OR "submission deadline" OR "bid end date")",
+    "q": "(site:gem.gov.in OR site:eprocure.gov.in OR site:etenders.gov.in OR site:digitalpolicy.gov.hk OR site:canadabuys.canada.ca OR site:find-tender.service.gov.uk) (\"invitation to tender\" OR \"request for proposals\" OR \"tender\") (\"cloud services\" OR \"data warehouse\" OR \"data engineering\" OR \"Power BI\" OR \"data analytics\") (\"closing date\" OR \"submission deadline\" OR \"bid end date\")",
     "freshness": "pm"
   },
   {
