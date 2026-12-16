@@ -416,6 +416,13 @@ class HybridDiscoveryChecks(unittest.TestCase):
                 self.assertIsNone(qualify({**job, "snippet": job["snippet"] + " This job has expired."}))
         self.assertIsNone(qualify({"title": "IT staffing", "url": "https://www.linkedin.com/company/supplier",
                                    "snippet": "Our staffing services. Schedule a free consultation."}))
+        timestamped = {
+            "url": "https://www.foundit.in/job/customer-support-executive-example-1234",
+            "title": "Customer Support Executive with 1 - 3 Years",
+            "snippet": "BPO job description. 54 PM Example Services LLP is hiring for its Mumbai contact centre.",
+        }
+        self.assertEqual(qualify(timestamped)[3]["company"], "Example Services LLP")
+        self.assertEqual(qualify(timestamped)[3]["requirement"], "Customer Support Executive")
 
     def setUp(self):
         store.init()
