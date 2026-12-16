@@ -118,6 +118,7 @@ progress::-webkit-progress-bar{background:var(--subtle);border-radius:99px}progr
 .notice-contact{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:0}
 .notice-contact dt{font-weight:600}
 .notice-contact dd{margin:4px 0 0;overflow-wrap:anywhere}
+.notice-contact-summary{display:grid;gap:3px;min-width:120px;overflow-wrap:anywhere}
 .domain-workspace{display:grid;gap:12px;background:var(--subtle);border:1px solid var(--line);border-radius:12px;padding:16px}.domain-workspace h3{display:flex;align-items:center;gap:8px}.domain-result{display:grid;gap:8px;background:var(--surface);border:1px solid var(--line);padding:12px;border-radius:10px;overflow-wrap:anywhere}.domain-result p{margin:0}.domain-result .toolbar{flex-wrap:wrap}
 .discovery-sources {
   display: grid;

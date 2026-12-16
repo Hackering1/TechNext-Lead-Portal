@@ -1,5 +1,11 @@
 [
   {
+    "label": "Official buyer RFPs and tenders",
+    "priority": "official",
+    "q": "(site:gem.gov.in OR site:eprocure.gov.in OR site:etenders.gov.in OR site:digitalpolicy.gov.hk OR site:canadabuys.canada.ca OR site:find-tender.service.gov.uk) ("invitation to tender" OR "request for proposals" OR "tender") ("cloud services" OR "data warehouse" OR "data engineering" OR "Power BI" OR "data analytics") ("closing date" OR "submission deadline" OR "bid end date")",
+    "freshness": "pm"
+  },
+  {
     "label": "LinkedIn staffing requirements",
     "q": "site:linkedin.com/posts (\"urgent requirement\" OR \"hiring\" OR \"looking for\") (\"data engineer\" OR \"BI developer\" OR \"data analyst\" OR \"Power BI\" OR \"Qlik\") (\"C2C\" OR \"contract\" OR \"vendor\" OR \"staffing\")",
     "freshness": "pw"
@@ -16,12 +22,12 @@
   },
   {
     "label": "Empanelment notices",
-    "q": "(\"empanelment of\" OR \"request for empanelment\") (\"IT resources\" OR \"manpower\" OR \"data analytics\" OR \"IT services\") 2026",
+    "q": "(\"empanelment of\" OR \"request for empanelment\") (\"IT resources\" OR \"manpower\" OR \"data analytics\" OR \"IT services\")",
     "freshness": "pm"
   },
   {
     "label": "Tenders and RFPs",
-    "q": "(RFP OR RFQ OR tender) (\"data warehouse\" OR \"business intelligence\" OR \"data analytics\" OR \"data engineering\") bid \"last date\" 2026",
+    "q": "(RFP OR RFQ OR tender) (\"data warehouse\" OR \"business intelligence\" OR \"data analytics\" OR \"data engineering\") (\"last date\" OR \"bid closing\" OR \"submission deadline\")",
     "freshness": "pm"
   },
   {

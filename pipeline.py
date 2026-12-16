@@ -37,6 +37,9 @@ def signal_view(row):
     r["notice_contact"] = metadata["contact"] if "contact" in metadata else agent.notice_contact(raw)
     r["notice_format"] = metadata.get("format", "pasted" if r.get("source") == "paste" else "excerpt")
     r["notice_url"] = metadata.get("url") or r.get("url")
+    r["notice_attachment_url"] = metadata.get("attachment_url") or ""
+    r["notice_closed"] = bool(metadata.get("closed")) or agent.deadline_passed(r.get("deadline"))
+    r["notice_deadline_verified"] = bool(metadata.get("deadline_verified"))
     if r.get("source") and r["source"] != "paste" and raw:
         r["notice_title"] = raw.split("\n", 1)[0].strip()[:300]
     return r
@@ -58,7 +61,11 @@ def _notice_metadata(notice, analysis):
     return json.dumps({
         "format": notice["format"] if notice else "excerpt",
         "url": notice["url"] if notice else "",
+        "attachment_url": notice.get("attachment_url", "") if notice else "",
         "contact": analysis["notice_contact"],
+        "closed": analysis.get("closed_notice", False),
+        "deadline_verified": bool(notice and analysis.get("deadline")),
+        "quality_version": 2,
     })
 
 
@@ -71,10 +78,10 @@ def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, 
     if store.signal_exists(url, text, key):
         return None
     a = agent.analyze(notice["text"] if notice else text, notice["url"] if notice else url,
-                      require_buyer=automatic)
+                      require_buyer=automatic, original_notice=bool(notice))
     sig = dict(a)
     total, tier, bd = agent.score(sig)
-    status = "new" if (a["relevant"] or keep_irrelevant) else "ignored"
+    status = "new" if (a["relevant"] or keep_irrelevant) and not a["closed_notice"] else "ignored"
     sid = store.run(
         """INSERT INTO signals(key,source,url,raw_text,found_at,status,signal_type,company,domain,requirement,
            roles,skills,location,contact_name,contact_title,contact_email,deadline,urgency,confidence,
@@ -85,6 +92,8 @@ def ingest(text, url="", source="paste", keep_irrelevant=False, *, notice=None, 
          json.dumps(bd), a["analysis_mode"], _notice_metadata(notice, a) if notice else None))
     if sid and automatic and a["supplier_page"]:
         scan_state["vendor_pages_filtered"] = scan_state.get("vendor_pages_filtered", 0) + 1
+    elif sid and automatic and a["closed_notice"]:
+        scan_state["closed_notices_filtered"] = scan_state.get("closed_notices_filtered", 0) + 1
     return sid or None
 
 
@@ -93,7 +102,11 @@ def ingest_paste(text, url=""):
     parts = [part for part in re.split(r"(?m)^[ \t]*---[ \t]*\r?$", text) if part.strip()]
     ids = []
     for part in parts:
-        sid = ingest(part, url if len(parts) == 1 else "", "paste", True)
+        source_url = url if len(parts) == 1 else ""
+        if store.signal_exists(source_url, part.strip(), store.make_key(source_url, part.strip())):
+            continue
+        notice = notice_reader.NoticeReader().read(source_url) if source_url and public_notice_reading_enabled() else None
+        sid = ingest(part, source_url, "paste", True, notice=notice)
         if sid:
             ids.append(sid)
     return ids
@@ -122,8 +135,9 @@ def _read_scan_notice(reader, url):
 def _review_existing_notices(reader):
     after = int(store.kv_get("discovery_notice_cursor", "0"))
     candidates = store.rows("""
-        SELECT id, url, raw_text, requirement, roles, skills, deadline FROM signals AS s
-        WHERE s.status='new' AND s.notice IS NULL AND s.source <> 'paste' AND s.url <> ''
+        SELECT id, url, raw_text, requirement, roles, skills, deadline, notice FROM signals AS s
+        WHERE s.status='new' AND COALESCE(s.notice, '') NOT LIKE '%"quality_version": 2%'
+          AND s.source <> 'paste' AND s.url <> ''
           AND NOT EXISTS (SELECT 1 FROM drafts WHERE signal_id=s.id)
         ORDER BY CASE WHEN s.id > ? THEN 0 ELSE 1 END, s.id LIMIT 6
     """, (after,))
@@ -137,34 +151,40 @@ def _review_existing_notices(reader):
         if not notice and not supplier_excerpt:
             _log(f"Lead #{sid}: original notice unavailable ({reader.last_failure}).")
             continue
-        analysis = (agent.analyze(notice["text"], notice["url"], require_buyer=True) if notice
+        analysis = (agent.analyze(notice["text"], notice["url"], require_buyer=True, original_notice=True) if notice
                     else {"supplier_page": True, "notice_contact": {}})
         metadata = _notice_metadata(notice, analysis)
         updated = False
         filtered = False
         with store.transaction() as c:
             current = c.execute("SELECT * FROM signals WHERE id=?", (sid,)).fetchone()
-            if (not current or current["notice"] is not None or current["status"] != "new"
-                    or any(current[key] != row[key] for key in ("url", "requirement", "roles", "skills", "deadline"))
+            if (not current or current["status"] != "new"
+                    or any(current[key] != row[key] for key in ("url", "requirement", "roles", "skills", "deadline", "notice"))
                     or c.execute("SELECT 1 FROM drafts WHERE signal_id=?", (sid,)).fetchone()):
                 continue
-            if analysis["supplier_page"]:
-                c.execute("UPDATE signals SET status='ignored', notice=? WHERE id=?", (metadata, sid))
-                store.audit(c, "discovery", "vendor_page_filtered", detail=f"Lead #{sid}: supplier services page")
-                filtered = True
+            if analysis["supplier_page"] or analysis.get("closed_notice"):
+                filtered = "vendor_pages_filtered" if analysis["supplier_page"] else "closed_notices_filtered"
+                c.execute("UPDATE signals SET status='ignored', notice=?, deadline=? WHERE id=?",
+                          (metadata, analysis.get("deadline") or row["deadline"], sid))
+                store.audit(c, "discovery", filtered, detail=f"Lead #{sid}")
             elif analysis["relevant"]:
                 c.execute("""
-                    UPDATE signals SET notice=?, requirement=?, roles=?, skills=?, deadline=?
+                    UPDATE signals SET notice=?, requirement=?, roles=?, skills=?, deadline=?,
+                    contact_name=COALESCE(NULLIF(contact_name, ''), ?),
+                    contact_title=COALESCE(NULLIF(contact_title, ''), ?),
+                    contact_email=COALESCE(NULLIF(contact_email, ''), ?)
                     WHERE id=?
                 """, (metadata, analysis["requirement"] or row["requirement"],
                       json.dumps(analysis["roles"]) if analysis["roles"] else row["roles"],
                       json.dumps(analysis["skills"]) if analysis["skills"] else row["skills"],
-                      analysis["deadline"] or row["deadline"], sid))
+                      analysis["deadline"] or row["deadline"], analysis["contact_name"],
+                      analysis["contact_title"], analysis["contact_email"], sid))
                 updated = True
         if filtered:
-            scan_state["vendor_pages_filtered"] += 1
+            scan_state[filtered] += 1
             evidence = "original notice" if notice else "saved search evidence"
-            _log(f"Lead #{sid}: filtered a supplier services page using {evidence}.")
+            reason = "a supplier services page" if filtered == "vendor_pages_filtered" else "a closed notice"
+            _log(f"Lead #{sid}: filtered {reason} using {evidence}.")
         if updated:
             rescore(sid)
             _log(f"Lead #{sid}: read original notice ({notice['format'].upper()}).")
@@ -295,17 +315,22 @@ def scan(max_new=60, _reserved=False):
             _log(f"{label}: {count}, {fresh} new")
             successful_sources += 1
 
-        def search(query, label, freshness, *, count=20, fetch_pages=False):
+        def search(query, label, freshness, *, count=20, fetch_pages=False, ceiling=None):
             try:
                 results = sources.web_search(query, freshness, count=count)
             except Exception:
                 scan_state["errors"] += 1
                 _log(label + ": search failed; check provider quota")
                 return
-            collect(results, label, max_new, fetch_pages)
+            collect(results, label, max_new if ceiling is None else ceiling, fetch_pages)
 
         # Reserve part of the global budget for Brave when both sources are enabled.
         rss_limit = max(1, max_new // 2) if have_brave else max_new
+        queries = config.queries() if have_brave else []
+        for q in queries:
+            if q.get("priority") == "official" and done < min(8, max_new):
+                search(q["q"], q["label"], q.get("freshness", "pm"), count=8, ceiling=min(8, max_new))
+        rss_limit = min(max_new, done + rss_limit)
         for label, url in rss_discovery.configured():
             if done >= rss_limit:
                 break
@@ -333,10 +358,11 @@ def scan(max_new=60, _reserved=False):
                     scan_state["rss_fallback_searches"] += 1
                     search(rss_discovery.FALLBACK_QUERIES[label], "Brave fallback / " + label, "pm", count=10)
                     store.kv_set("discovery_rss_fallback_cursor", str(index + 1))
-            for q in config.queries():
+            for q in queries:
                 if done >= max_new:
                     break
-                search(q["q"], q["label"], q.get("freshness", "pw"), fetch_pages=True)
+                if q.get("priority") != "official":
+                    search(q["q"], q["label"], q.get("freshness", "pw"), fetch_pages=True)
         _match_open_lead_websites(domain_lookup_budget())
         if successful_sources:
             outcome = "partial" if scan_state["errors"] else "completed"
@@ -355,7 +381,7 @@ def _begin_scan():
                       domain_lookups=0, domains_review=0, domains_unmatched=0,
                       rss_empty_feeds=0, rss_fallback_searches=0, errors=0,
                       notices_read=0, pdf_notices_read=0, notices_unavailable=0,
-                      vendor_pages_filtered=0,
+                      vendor_pages_filtered=0, closed_notices_filtered=0,
                       started=store.now(), finished="", outcome=None)
 
 
@@ -441,6 +467,8 @@ def make_draft(signal_id):
     row = store.one("SELECT * FROM signals WHERE id=?", (signal_id,))
     if not row:
         raise ValueError("Signal not found")
+    if agent.deadline_passed(row["deadline"]):
+        raise DraftConflict("This opportunity’s deadline has passed.")
     locked_query = "SELECT 1 FROM drafts WHERE signal_id=? AND status IN ('approved','sending','uncertain')"
     locked_message = "This lead already has an approved or interrupted draft. Resolve it before writing another."
     closed_query = "SELECT 1 FROM sales_opportunities WHERE signal_id=? AND stage IN ('won','lost')"
@@ -457,7 +485,7 @@ def make_draft(signal_id):
             raise DraftConflict(locked_message)
         current = c.execute("SELECT * FROM signals WHERE id=?", (signal_id,)).fetchone()
         draft_inputs = ("company", "domain", "requirement", "roles", "skills", "location",
-                        "signal_type", "contact_email", "contact_name", "contact_title")
+                        "signal_type", "contact_email", "contact_name", "contact_title", "deadline")
         if not current or any(current[key] != row[key] for key in draft_inputs):
             raise DraftConflict("The lead changed while the draft was being written. Refresh and try again.")
         existing = c.execute("SELECT id FROM drafts WHERE signal_id=? AND status='pending'",(signal_id,)).fetchone()

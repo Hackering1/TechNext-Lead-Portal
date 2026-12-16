@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlparse
 from zoneinfo import ZoneInfo
 import requests
-import config, store, security
+import agent, config, store, security
 
 EMAIL_OK = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 FREE = {'gmail.com','outlook.com','hotmail.com','yahoo.com','live.com','rediffmail.com','icloud.com'}
@@ -53,7 +53,7 @@ def identity(d):
 
 
 def joined(c, did):
-    r = c.execute("""SELECT d.*, s.company, s.domain, s.signal_type, o.stage AS sales_stage
+    r = c.execute("""SELECT d.*, s.company, s.domain, s.signal_type, s.deadline, o.stage AS sales_stage
                      FROM drafts d LEFT JOIN signals s ON s.id=d.signal_id
                      LEFT JOIN sales_opportunities o ON o.signal_id=d.signal_id
                      WHERE d.id=?""", (did,)).fetchone()
@@ -102,6 +102,7 @@ def _pilot_recipient_allowed(d):
 
 def _validate(c,d,m):
     if d.get("sales_stage") in ("won", "lost"): return "This sales opportunity is closed."
+    if agent.deadline_passed(d.get("deadline")): return "This opportunity’s deadline has passed."
     if not EMAIL_OK.fullmatch(d.get('to_email') or ''): return 'Add a valid recipient email first.'
     if not (d.get('subject') or '').strip() or len((d.get('body') or '').strip()) < 40: return 'Subject and body are required.'
     if not m and (security.render_staging() or not config.flag('EXTERNAL_OUTREACH_ENABLED')):
