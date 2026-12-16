@@ -1065,6 +1065,35 @@ class LinkedInLeadQualityChecks(unittest.TestCase):
         self.assertFalse(sources.is_linkedin_post("https://www.linkedin.com/in/example-share-1234567890123456789"))
         self.assertNotEqual(store.make_key(urls[0],""), store.make_key("https://www.linkedin.com/feed/update/urn:li:activity:1234567890123456789/",""))
 
+    def test_import_provenance_and_vendor_submission_contact(self):
+        from app import app
+        raw = ("Company: Example Vendor Buyer\nLooking for staffing partners for IT staffing. "
+               "Please share your company profile and technology capabilities at vendors@example.test")
+        with patch("agent.llm_json", return_value=None):
+            response = app.test_client().post("/api/signals/linkedin", json={"items":[
+                {"url":"https://www.linkedin.com/posts/example_partners-share-1234567890123456789-abcd", "text":raw}]})
+        result = response.get_json()
+        self.assertEqual(result["qualified"], 1)
+        row = store.one("SELECT * FROM signals WHERE id=?", (result["ids"][0],))
+        view = pipeline.signal_view(row, include_evidence=True)
+        self.assertEqual(view["discovered_via"], "Authorized LinkedIn post import")
+        self.assertEqual(view["notice_format"], "pasted")
+        self.assertEqual(view["source_evidence_kind"], "import")
+        self.assertEqual(view["source_evidence"], raw)
+        self.assertEqual(view["notice_contact"]["email"], "vendors@example.test")
+        self.assertEqual(row["contact_email"], "vendors@example.test")
+        self.assertEqual(pipeline.agent.notice_contact("Unrelated information support@example.test", designated_only=True), {})
+
+    def test_legacy_direct_job_board_record_is_separate_hiring_signal(self):
+        sid=store.run("INSERT INTO signals(source,url,signal_type,status,score,tier,requirement,raw_text) VALUES(?,?,?,?,?,?,?,?)",
+                      ("Naukri","https://www.naukri.com/job-listings-software-engineer-example-1234",
+                       "staffing_requirement","new",80,"A","Software Engineer","Hiring a software engineer."))
+        pipeline._filter_existing_unqualified()
+        row=store.one("SELECT * FROM signals WHERE id=?",(sid,))
+        self.assertEqual(row["signal_type"], "hiring_signal")
+        self.assertEqual(row["status"], "new")
+        self.assertLessEqual(row["score"], 39)
+
     def test_business_query_rotation_searches_before_generic_alerts(self):
         queries=[{"q":"specific vendor phrase "+str(i),"label":"Business "+str(i),"priority":"business","freshness":"pm"} for i in range(4)]
         with patch.dict(os.environ,{"BRAVE_API_KEY":"mock", "BUSINESS_QUERIES_PER_SCAN":"2","DOMAIN_AUTO_DISCOVERY":"0"}), \

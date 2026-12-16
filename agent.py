@@ -35,6 +35,13 @@ NOTICE_CONTACT_RE = re.compile(
     r"(?:[ \t]*[:\-]\s*|[ \t]*\r?\n[ \t]*)(?=\S)"
 )
 NOTICE_EMAIL_RE = re.compile(r"(?i)\b(?:e-?mail(?:\s+address)?|send (?:applications|proposals|bids|profiles) to)\s*[:\-]?\s*")
+# An address directly requested for vendor capabilities/proposals is business
+# contact evidence, even without a formal "Contact:" heading.
+SUBMISSION_EMAIL_RE = re.compile(
+    r"\b(?:send|share|submit|forward)\s+(?:your\s+)?"
+    r"(?:company profile|capability statement|technology capabilities|profiles|proposals|quotations|bids)"
+    r"(?:\s+and\s+(?:technology capabilities|company profile|capability statement))?"
+    r"\s+(?:at|to|via)\s*[:\-]?\s*", re.I)
 NOTICE_PHONE_RE = re.compile(
     r"(?i)\b(?:(?:phone|tel(?:ephone)?\.?|mobile)\s*(?:no\.?|number)?|contact\s+(?:no\.?|number))\s*[:\-]?\s*"
     r"((?:\+?\d|\(\d)[\d(). \t\-]{5,24}\d)(?![\d/-])"
@@ -148,6 +155,11 @@ def notice_contact(text, *, designated_only=False):
         if not designated_only:
             context = re.split(r"\n[ \t]*\n", context, maxsplit=1)[0]
     else:
+        # Do not pick arbitrary addresses from comments or website footers.
+        matches = {hit[0].lower() for m in SUBMISSION_EMAIL_RE.finditer(text)
+                   if (hit := EMAIL_RE.match(text, m.end())) and hit[0].split("@")[0].lower() not in ("no-reply", "noreply")}
+        if len(matches) == 1:
+            return {"email": next(iter(matches))}
         if designated_only:
             return {}
         context = text

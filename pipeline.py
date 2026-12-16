@@ -41,8 +41,9 @@ def signal_view(row, *, include_evidence=False):
     r["type_label"] = agent.TYPE_LABEL.get(r.get("signal_type"), "Other")
     raw = r.pop("raw_text", None) or ""
     metadata = json.loads(r.pop("notice", None) or "{}")
-    r["notice_contact"] = metadata["contact"] if "contact" in metadata else agent.notice_contact(raw)
-    r["notice_format"] = metadata.get("format", "pasted" if r.get("source") == "paste" else "excerpt")
+    imported = r.get("source") in ("paste", "LinkedIn authorized import")
+    r["notice_contact"] = metadata["contact"] if "contact" in metadata else agent.notice_contact(raw, designated_only=r.get("source") == "LinkedIn authorized import")
+    r["notice_format"] = metadata.get("format", "pasted" if imported else "excerpt")
     r["notice_url"] = metadata.get("url") or r.get("url")
     r["notice_attachment_url"] = metadata.get("attachment_url") or ""
     close_at = official_tenders.parse_instant(metadata.get("closes_at"))
@@ -53,7 +54,9 @@ def signal_view(row, *, include_evidence=False):
         r["notice_title"] = raw.split("\n", 1)[0].strip()[:300]
     if include_evidence:
         source = r.get("source") or ""
-        if source == "paste":
+        if source == "LinkedIn authorized import":
+            r["discovered_via"] = "Authorized LinkedIn post import"
+        elif source == "paste":
             r["discovered_via"] = "Manual import"
         elif source in official_tenders.SOURCE_LABELS:
             r["discovered_via"] = "Official tender source"
@@ -64,12 +67,12 @@ def signal_view(row, *, include_evidence=False):
         else:
             r["discovered_via"] = "Source history unavailable"
         text = metadata.get("source_text") or raw
-        if not metadata.get("source_text") and r.get("notice_title"):
+        if not metadata.get("source_text") and r.get("notice_title") and not imported:
             text = raw.partition("\n")[2]
         r["source_evidence"] = text.strip()[:8000]
         r["source_evidence_kind"] = (
             "original" if metadata.get("source_text")
-            else "import" if source == "paste"
+            else "import" if imported
             else "excerpt"
         )
         if hiring_discovery.listing_url(r.get("url") or "")[0]:
@@ -253,7 +256,7 @@ def _read_scan_notice(reader, url):
 def _filter_existing_unqualified():
     """Move clear false positives out of the open queue without deleting records."""
     rows = store.rows("""
-        SELECT id, source, url, raw_text, requirement, status, deadline FROM signals AS s
+        SELECT id, source, url, raw_text, requirement, status, deadline, signal_type FROM signals AS s
         WHERE status='new' AND COALESCE(signal_type,'')<>'hiring_signal' AND NOT EXISTS (SELECT 1 FROM drafts WHERE signal_id=s.id)
         AND NOT EXISTS (SELECT 1 FROM sales_opportunities WHERE signal_id=s.id)
         ORDER BY id
@@ -267,6 +270,23 @@ def _filter_existing_unqualified():
             extracted = agent.notice_deadline(row["raw_text"] or "")
             if agent.deadline_passed(extracted):
                 reason = "Application or submission deadline passed"
+        # Older job-board listings were scored as staffing requirements.
+        # Keep genuine employment demand separately, without implying vendor intent.
+        board, listing = hiring_discovery.listing_url(row["url"] or "")
+        if (row["signal_type"] == "staffing_requirement" and board
+                and (board != "LinkedIn" or "/jobs/view/" in listing)
+                and (not reason or reason.startswith("Individual recruitment"))
+                and not qualification.NO_VENDOR.search(row["raw_text"] or "")
+                and not qualification.EXTERNAL.search(row["raw_text"] or "")
+                and not agent.deadline_passed(row["deadline"])):
+            with store.transaction() as c:
+                c.execute("""UPDATE signals SET signal_type='hiring_signal', score=CASE WHEN score>39 THEN 39 ELSE score END, tier='C'
+                    WHERE id=? AND status='new' AND signal_type='staffing_requirement'
+                    AND NOT EXISTS(SELECT 1 FROM drafts WHERE signal_id=signals.id)
+                    AND NOT EXISTS(SELECT 1 FROM sales_opportunities WHERE signal_id=signals.id)""", (row["id"],))
+            rescore(row["id"])
+            _log(f"Lead #{row['id']}: moved to hiring signals for vendor-intent verification.")
+            continue
         if not reason:
             # High-rated manually imported leads without a source are not verified.
             # Keep them in the queue but remove the misleading Tier A.
