@@ -650,6 +650,68 @@ class HybridDiscoveryChecks(unittest.TestCase):
         self.assertIn('"closing date"', search["q"])
         self.assertIn("site:digitalpolicy.gov.hk", search["q"])
 
+    def test_official_listing_saves_open_buyer_and_contact_without_search_or_ai(self):
+        from datetime import datetime, timedelta, timezone
+        import official_tenders
+        now = datetime.now(timezone.utc)
+        closes = now + timedelta(days=10)
+        active = {
+            "id": "084321-2026", "ocid": "ocds-example-345",
+            "buyer": {"id": "buyer", "name": "Regional Transport Authority"},
+            "tender": {"status": "active", "title": "Enterprise data warehouse and analytics platform",
+                       "description": "Build and support a governed data warehouse.",
+                       "tenderPeriod": {"endDate": closes.isoformat()}},
+            "parties": [
+                {"id": "supplier", "contactPoint": {"email": "wrong@suppliers.org"}},
+                {"id": "buyer", "details": {"url": "https://transport.gov.uk/"},
+                 "contactPoint": {"name": "Priya Patel", "email": "tenders@transport.gov.uk",
+                                  "telephone": "+44 20 7946 0920"}},
+            ],
+        }
+        ended = {**active, "id": "084322-2026", "ocid": "ocds-example-346",
+                 "tender": {**active["tender"], "tenderPeriod": {"endDate": (now-timedelta(days=1)).isoformat()}}}
+        no_bids_yet = {**active, "id": "084323-2026", "ocid": "ocds-example-347",
+                       "tender": {**active["tender"], "tenderPeriod": {
+                           "startDate": (now+timedelta(days=1)).isoformat(), "endDate": closes.isoformat()}}}
+        with (patch.dict(os.environ, {"OFFICIAL_TENDER_DISCOVERY": "1", "READ_PUBLIC_NOTICES": "0",
+                                      "BRAVE_API_KEY": "", "GOOGLE_ALERTS_ENABLED": "0"}),
+              patch("official_tenders.SOURCE_LABELS", (official_tenders.UK_LABEL,)),
+              patch("official_tenders._read_json", return_value={"releases": [active, ended, no_bids_yet]}),
+              patch("agent.llm_json") as model, patch("sources.web_search") as search):
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state["outcome"], "completed")
+            self.assertEqual(pipeline.scan_state["official_notices_saved"], 1)
+            pipeline.scan()
+            self.assertEqual(pipeline.scan_state["official_notices_saved"], 0)
+            self.assertEqual(pipeline.scan_state["official_notices_updated"], 0)
+            model.assert_not_called()
+            search.assert_not_called()
+        row, = store.rows("SELECT * FROM signals")
+        lead = pipeline.signal_view(row)
+        self.assertEqual(lead["company"], "Regional Transport Authority")
+        self.assertEqual(lead["domain"], "transport.gov.uk")
+        self.assertEqual(lead["deadline"], closes.date().isoformat())
+        self.assertTrue(lead["notice_deadline_verified"])
+        self.assertEqual(lead["notice_contact"], {"name": "Priya Patel", "email": "tenders@transport.gov.uk",
+                                                 "phone": "+44 20 7946 0920"})
+
+    def test_hong_kong_open_tender_index_reconnects_split_publisher_records(self):
+        import official_tenders
+        good = "https://www.digitalpolicy.gov.hk/en/our_work/digital_infrastructure/business_window/tender_eoi_rfp/tender_cloud.html"
+        bad = "https://supplier.example.org/vendor-services.html"
+        title = "Tender for public cloud services"
+        payload = {"eoi-rfi-rfp": [{"topic": title}, {"resource": good, "date": "27-11-2026"},
+                                  {"topic": title, "resource": bad}]}
+        with patch("official_tenders._read_json", return_value=payload):
+            self.assertEqual(list(official_tenders._hk_links(None)), [(title, good)])
+
+    def test_official_tender_sectors_match_technext_services(self):
+        import official_tenders
+        for title in ("Managed IT services for the buyer", "Contact centre operations",
+                      "Staff augmentation for application development", "Provision of Digital Data Line Services"):
+            self.assertIsNotNone(official_tenders.PROJECT_TERMS.search(title), title)
+        self.assertIsNone(official_tenders.PROJECT_TERMS.search("Supply of office furniture"))
+
     def test_pasted_tender_id_cannot_be_replaced_by_a_generic_search_page(self):
         url = "https://buyer.example.org/tender-search"
         summary = ("Company: Buyer Analytics\nTender ID: 751605\nRequest for proposals: cloud data engineering.\n"

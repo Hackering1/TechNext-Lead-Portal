@@ -70,7 +70,7 @@ def _request(url, limit):
     conn = _PublicConnection(host, address, timeout=6)
     try:
         conn.request("GET", path, headers={
-            "User-Agent": UA, "Accept": "text/html, application/pdf, text/plain",
+            "User-Agent": UA, "Accept": "text/html, application/pdf, application/json, text/plain",
             "Accept-Encoding": "identity",
         })
         response = conn.getresponse()
@@ -131,7 +131,7 @@ def _html_text(body, url):
     # Keep each table label with its value while preserving multi-line contact blocks.
     for row in main.find_all("tr"):
         cells = row.find_all(["th", "td"], recursive=False)
-        if len(cells) == 2:
+        if len(cells) >= 2 and not any(cell.get_text(strip=True) for cell in cells[2:]):
             row.replace_with(cells[0].get_text(" ", strip=True) + ": " +
                              cells[1].get_text("\n", strip=True))
     text = main.get_text("\n", strip=True)[:MAX_TEXT]
@@ -159,43 +159,48 @@ class NoticeReader:
             self.robots[host] = bot
         return self.robots[host].can_fetch(UA, url)
 
-    def _read(self, url, follow_pdf=True):
+    def public_response(self, url, limit=MAX_BODY):
+        """Read a bounded public resource using the same redirect and robots checks as notices."""
         for _ in range(3):
             if not self._allowed(url):
                 raise _Unavailable("publisher robots policy could not be read or does not allow access")
-            status, headers, body = _request(url, MAX_BODY)
+            status, headers, body = _request(url, limit)
             if status in _REDIRECTS and headers.get("location"):
                 url = urljoin(url, headers["location"])
                 continue
             if status != 200:
                 raise _Unavailable(f"publisher returned HTTP {status}")
-            mime = headers.get("content-type", "").split(";", 1)[0].strip().lower()
-            if mime == "application/pdf" or body.startswith(b"%PDF-"):
-                try:
-                    text = _pdf_text(body)
-                except subprocess.TimeoutExpired as error:
-                    raise _Unavailable("PDF text extraction reached its time limit") from error
-                except subprocess.SubprocessError as error:
-                    raise _Unavailable("PDF text extraction failed") from error
-                if not text:
-                    raise _Unavailable("PDF has no readable text layer")
-                return {"text": text, "url": url, "format": "pdf"}
-            if mime in ("text/html", "application/xhtml+xml"):
-                text, attachment, amendment = _html_text(body, url)
-                if follow_pdf and (attachment or amendment):
-                    pdf = self.read(attachment or amendment, follow_pdf=False)
-                    if pdf and pdf["format"] == "pdf":
-                        if attachment:
-                            pdf["text"] = (pdf["text"][:80_000] + "\n\nPublisher notice page\n" + text[:18_000])
-                            return pdf
-                        return {"text": text[:38_000] + "\n\nOfficial amendment\n" + pdf["text"][:60_000],
-                                "url": url, "format": "html", "attachment_url": pdf["url"]}
-                return {"text": text, "url": url, "format": "html"} if text else None
-            if mime == "text/plain":
-                text = body.decode("utf-8", errors="replace").strip()[:MAX_TEXT]
-                return {"text": text, "url": url, "format": "text"} if text else None
-            raise _Unavailable("publisher response is not a supported notice")
+            return url, headers, body
         raise _Unavailable("publisher exceeded the redirect limit")
+
+    def _read(self, url, follow_pdf=True):
+        url, headers, body = self.public_response(url)
+        mime = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if mime == "application/pdf" or body.startswith(b"%PDF-"):
+            try:
+                text = _pdf_text(body)
+            except subprocess.TimeoutExpired as error:
+                raise _Unavailable("PDF text extraction reached its time limit") from error
+            except subprocess.SubprocessError as error:
+                raise _Unavailable("PDF text extraction failed") from error
+            if not text:
+                raise _Unavailable("PDF has no readable text layer")
+            return {"text": text, "url": url, "format": "pdf"}
+        if mime in ("text/html", "application/xhtml+xml"):
+            text, attachment, amendment = _html_text(body, url)
+            if follow_pdf and (attachment or amendment):
+                pdf = self.read(attachment or amendment, follow_pdf=False)
+                if pdf and pdf["format"] == "pdf":
+                    if attachment:
+                        pdf["text"] = (pdf["text"][:80_000] + "\n\nPublisher notice page\n" + text[:18_000])
+                        return pdf
+                    return {"text": text[:38_000] + "\n\nOfficial amendment\n" + pdf["text"][:60_000],
+                            "url": url, "format": "html", "attachment_url": pdf["url"]}
+            return {"text": text, "url": url, "format": "html"} if text else None
+        if mime == "text/plain":
+            text = body.decode("utf-8", errors="replace").strip()[:MAX_TEXT]
+            return {"text": text, "url": url, "format": "text"} if text else None
+        raise _Unavailable("publisher response is not a supported notice")
 
     def read(self, url, follow_pdf=True):
         self.last_failure = ""
